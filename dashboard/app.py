@@ -33,7 +33,7 @@ from dashboard.engine_bridge import OfflineDetectionEngine
 
 # Streamlit Page Configuration
 st.set_page_config(
-    page_title="Temporal Threat Detector | Cloud Security AI",
+    page_title="CloudPulse | Temporal Threat Detector",
     page_icon="🛡️",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -117,7 +117,7 @@ def render_sidebar(client: DashboardApiClient) -> Dict[str, Any]:
         <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 12px;">
             <span style="font-size: 2.0rem;">🛡️</span>
             <div>
-                <strong style="font-size: 1.1rem; color: #F8FAFC;">Threat Detector</strong><br>
+                <strong style="font-size: 1.1rem; color: #F8FAFC;">CloudPulse</strong><br>
                 <small style="color: #64748B;">v1.0.0 (Offline Ready)</small>
             </div>
         </div>
@@ -168,7 +168,7 @@ def main() -> None:
     offline_engine = OfflineDetectionEngine.get_instance()
 
     st.markdown(
-        '<div class="main-header">🛡️ Temporal Anomaly & Threat Detector</div>',
+        '<div class="main-header">🛡️ CloudPulse &mdash; Temporal Threat Detector</div>',
         unsafe_allow_html=True,
     )
     st.markdown(

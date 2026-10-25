@@ -1,11 +1,11 @@
 # ==============================================================================
-# Temporal Threat Detector - 1-Click Offline Localhost Website (PowerShell)
+# CloudPulse - 1-Click Offline Localhost Website (PowerShell)
 # ==============================================================================
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $ScriptDir
 
 Write-Host "================================================================================" -ForegroundColor Cyan
-Write-Host "  TEMPORAL ANOMALY & THREAT DETECTOR - 100% OFFLINE LOCALHOST WEBSITE" -ForegroundColor Cyan
+Write-Host "  CLOUDPULSE: TEMPORAL ANOMALY & THREAT DETECTOR - 100% OFFLINE LOCALHOST" -ForegroundColor Cyan
 Write-Host "================================================================================" -ForegroundColor Cyan
 Write-Host ""
 Write-Host "[*] Checking Python runtime..." -ForegroundColor Yellow

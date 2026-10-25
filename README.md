@@ -1,4 +1,6 @@
-# Temporal Anomaly & Threat Detector for Cloud Workloads
+# CloudPulse: Temporal Anomaly & Threat Detector for Cloud Workloads
+
+> **Monitoring the Heartbeat of Cloud Telemetry with Transparent AI Defense.**
 
 [![Build Status](https://img.shields.io/badge/Build-114%20Tests%20Passing-success.svg)](#)
 [![Python Version](https://img.shields.io/badge/Python-3.10%20%7C%203.11%20%7C%203.14-blue.svg)](#)

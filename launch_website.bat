@@ -1,10 +1,10 @@
 @echo off
 REM ==============================================================================
-REM Temporal Threat Detector - 1-Click Offline Localhost Website Launcher
+REM CloudPulse - 1-Click Offline Localhost Website Launcher
 REM ==============================================================================
 cd /d "%~dp0"
 echo ================================================================================
-echo   TEMPORAL ANOMALY ^& THREAT DETECTOR - 100%% OFFLINE LOCALHOST WEBSITE
+echo   CLOUDPULSE: TEMPORAL ANOMALY ^& THREAT DETECTOR - 100%% OFFLINE LOCALHOST
 echo ================================================================================
 echo.
 echo [*] Checking local Python environment...
