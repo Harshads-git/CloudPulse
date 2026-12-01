@@ -24,10 +24,13 @@ from api.schemas import (
     IngestionBatch,
     IngestResponse,
     PipelineMetrics,
+    RawLogIngestRequest,
+    RawLogIngestResponse,
     SeverityLevel,
     ThreatAlert,
     WindowAggregate,
 )
+from ingest.parsers import LogFormat, UniversalLogIngestor
 from cloud.queue_consumer import (
     BaseQueueConsumer,
     TelemetryIngestionWorker,
@@ -291,6 +294,55 @@ def ingest_batch(payload: Union[IngestionBatch, List[CloudTelemetryLog]]) -> Bat
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to enqueue telemetry batch: {err}",
         )
+
+
+@app.post(
+    "/ingest/raw",
+    response_model=RawLogIngestResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    tags=["Ingestion"],
+)
+def ingest_raw_cloud_logs(request: RawLogIngestRequest) -> RawLogIngestResponse:
+    """Parse raw enterprise cloud logs (VPC Flow v2/v5, ALB, CloudTrail) and enqueue events."""
+    try:
+        target_format = LogFormat(request.log_format.lower())
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unsupported log_format '{request.log_format}'. Must be one of: {[f.value for f in LogFormat]}",
+        )
+
+    ingestor = UniversalLogIngestor()
+    result = ingestor.ingest_payload(request.payload, log_format=target_format)
+
+    if result.parsed_count == 0 and result.error_count > 0:
+        raise HTTPException(
+            status_code=getattr(
+                status, "HTTP_422_UNPROCESSABLE_CONTENT", status.HTTP_422_UNPROCESSABLE_ENTITY
+            ),
+            detail={"message": "Failed to parse any valid cloud telemetry events.", "errors": result.errors},
+        )
+
+    msg_ids: List[str] = []
+    if request.enqueue and result.events:
+        if len(result.events) > 5000:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail=f"Parsed event count {len(result.events)} exceeds maximum batch limit of 5000.",
+            )
+        queue: BaseQueueConsumer = app.state.queue
+        msg_ids = queue.send_batch(result.events)
+
+    return RawLogIngestResponse(
+        status="accepted" if request.enqueue else "parsed",
+        detected_format=result.detected_format.value,
+        parsed_count=result.parsed_count,
+        skipped_count=result.skipped_count,
+        error_count=result.error_count,
+        errors=result.errors,
+        queue_message_ids=msg_ids,
+        format_breakdown=result.format_breakdown,
+    )
 
 
 @app.post("/detect", response_model=DetectionResponse, tags=["Detection"])

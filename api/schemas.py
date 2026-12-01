@@ -9,7 +9,7 @@ Defines standardized contracts for:
 
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional, Union
 from pydantic import BaseModel, Field, field_validator
 import uuid
 
@@ -385,3 +385,33 @@ class AttackInjectionResponse(BaseModel):
     attack_type: AttackType
     injected_count: int
     queue_message_ids: List[str] = Field(default_factory=list)
+
+
+class RawLogIngestRequest(BaseModel):
+    """Request payload for ingesting raw enterprise cloud logs (VPC Flow, ALB, CloudTrail)."""
+
+    payload: Union[str, Dict[str, Any], List[Union[str, Dict[str, Any]]]] = Field(
+        ...,
+        description="Raw log text, JSON/JSONL string, CloudTrail Records object, or list of raw log records",
+    )
+    log_format: str = Field(
+        default="auto",
+        description="Target parser format: 'auto', 'vpc_flow_v2', 'vpc_flow_v5', 'alb_access', 'cloudtrail', or 'cloudpulse_json'",
+    )
+    enqueue: bool = Field(
+        default=True,
+        description="Whether to dispatch normalized events into the active ingestion queue",
+    )
+
+
+class RawLogIngestResponse(BaseModel):
+    """Response summarizing normalized records parsed from raw cloud logs."""
+
+    status: str = Field(default="accepted")
+    detected_format: str
+    parsed_count: int
+    skipped_count: int
+    error_count: int
+    errors: List[str] = Field(default_factory=list)
+    queue_message_ids: List[str] = Field(default_factory=list)
+    format_breakdown: Dict[str, int] = Field(default_factory=dict)
