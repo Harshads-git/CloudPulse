@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cloudpulse"
+version = "1.1.0"
+description = "CloudPulse — Dual-Tier Temporal Threat Detection & Explainable AI (SHAP) for Cloud Workloads"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "fastapi>=0.110.0",
+    "uvicorn[standard]>=0.28.0",
+    "pydantic>=2.6.0",
+    "pydantic-settings>=2.2.0",
+    "numpy>=1.26.0",
+    "pandas>=2.2.0",
+    "scikit-learn>=1.4.0",
+    "shap>=0.45.0",
+    "streamlit>=1.32.0",
+    "plotly>=5.20.0",
+    "boto3>=1.34.0",
+    "requests>=2.31.0",
+    "httpx>=0.27.0",
+    "python-dotenv>=1.0.1",
+    "rich>=13.7.0",
+]
+
+[project.scripts]
+cloudpulse-ingest = "ingest.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["api*", "cloud*", "dashboard*", "data*", "engine*", "ingest*", "benchmarks*"]

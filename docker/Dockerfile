@@ -52,6 +52,7 @@ COPY api/ /app/api/
 COPY cloud/ /app/cloud/
 COPY data/ /app/data/
 COPY engine/ /app/engine/
+COPY ingest/ /app/ingest/
 COPY dashboard/ /app/dashboard/
 COPY tests/ /app/tests/
 

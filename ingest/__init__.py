@@ -1,4 +1,4 @@
-"""Universal Cloud Log Ingestion Package for CloudPulse.
+"""Universal Cloud Log Ingestion & Forensics Package for CloudPulse.
 
 Supports parsing and normalizing real-world cloud telemetry formats into
 validated `CloudTelemetryLog` schemas:
