@@ -21,6 +21,13 @@ from engine.soar import (
     SOARDispatcher,
     compute_idempotency_key,
 )
+from engine.soar_adapters import (
+    AWSWAFv2Adapter,
+    KubernetesNetworkPolicyAdapter,
+    LinuxFirewallAdapter,
+    build_enterprise_soar_dispatcher,
+    normalize_cidr,
+)
 from engine.isolation_forest import (
     HybridThreatEnsemble,
     IsolationForestDetector,
@@ -76,4 +83,9 @@ __all__ = [
     "SOARAuditRecord",
     "SOARDispatcher",
     "compute_idempotency_key",
+    "AWSWAFv2Adapter",
+    "KubernetesNetworkPolicyAdapter",
+    "LinuxFirewallAdapter",
+    "build_enterprise_soar_dispatcher",
+    "normalize_cidr",
 ]
