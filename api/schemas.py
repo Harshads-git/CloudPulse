@@ -415,3 +415,40 @@ class RawLogIngestResponse(BaseModel):
     errors: List[str] = Field(default_factory=list)
     queue_message_ids: List[str] = Field(default_factory=list)
     format_breakdown: Dict[str, int] = Field(default_factory=dict)
+
+
+class SOARDispatchRequest(BaseModel):
+    """Request payload to plan and dispatch SOAR remediation actions."""
+
+    alert_id: Optional[str] = Field(
+        default=None,
+        description="Existing ThreatAlert ID to remediate; if omitted, uses threat_hypothesis",
+    )
+    threat_hypothesis: Optional[str] = Field(
+        default=None,
+        description="Explicit threat hypothesis when dispatching without an existing alert_id",
+    )
+    target_cidr: str = Field(
+        default="198.51.100.0/24",
+        description="Target IP or CIDR block for WAF/firewall containment",
+    )
+    workload_target: str = Field(
+        default="cloudpulse-api-deployment",
+        description="Target Kubernetes deployment/workload name",
+    )
+    dry_run: bool = Field(
+        default=True,
+        description="Simulate controls without mutating cloud/firewall state",
+    )
+    require_approval: bool = Field(
+        default=False,
+        description="Queue actions for analyst approval before execution",
+    )
+    actor: str = Field(default="soc-analyst")
+
+
+class SOARActionDecisionRequest(BaseModel):
+    """Payload for approving or rolling back a SOAR execution record."""
+
+    analyst: str = Field(default="soc-analyst")
+    dry_run: bool = Field(default=False)

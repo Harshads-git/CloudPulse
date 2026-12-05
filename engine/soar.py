@@ -653,6 +653,11 @@ class SOARDispatcher:
             for action in planned
         ]
 
+    def list_pending_actions(self) -> Dict[str, RemediationAction]:
+        """Return a snapshot of actions currently queued for human analyst approval."""
+        with self._lock:
+            return dict(self._pending_actions)
+
     def approve_pending(
         self,
         execution_id: str,

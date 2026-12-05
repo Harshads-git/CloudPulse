@@ -28,6 +28,8 @@ from engine.explainability import (
     ShapExplainerEngine,
 )
 from engine.isolation_forest import HybridThreatEnsemble, IsolationForestDetector
+from engine.soar import ExecutionStatus
+from engine.soar_adapters import build_enterprise_soar_dispatcher
 from engine.windowing import (
     StreamingWindowBuffer,
     TemporalWindowAggregator,
@@ -86,6 +88,7 @@ class OfflineDetectionEngine:
 
         self.total_events_processed = len(baseline_events)
         self.recent_alerts: List[ThreatAlert] = []
+        self.soar_dispatcher = build_enterprise_soar_dispatcher(dry_run_default=True)
         logger.info("Offline detection engine initialized successfully.")
 
     @classmethod
@@ -242,3 +245,136 @@ class OfflineDetectionEngine:
         """Retrieve recent threat alerts."""
         alerts = self.alert_sink.list_alerts(limit=limit)
         return [a.model_dump(mode="json") for a in alerts]
+
+    @staticmethod
+    def _coerce_threat_alert(alert_dict: Dict[str, Any]) -> ThreatAlert:
+        """Convert full or summary alert dicts into a validated ThreatAlert instance."""
+        if "raw_window_metrics" in alert_dict and "window_id" in alert_dict:
+            return ThreatAlert.model_validate(alert_dict)
+
+        now = datetime.now(timezone.utc)
+        fallback_win = WindowAggregate(
+            window_start=now,
+            window_end=now,
+            duration_seconds=60.0,
+            request_count=100,
+            request_rate_per_sec=1.67,
+            error_count_4xx=0,
+            error_count_5xx=0,
+            error_rate_4xx=0.0,
+            error_rate_5xx=0.0,
+            mean_duration_ms=50.0,
+            p95_duration_ms=80.0,
+            unique_source_ips=10,
+            unique_users=2,
+            total_request_bytes=1024,
+            total_response_bytes=4096,
+            mean_response_bytes=40.96,
+            auth_failure_count=0,
+            off_hour_ratio=0.0,
+            bot_agent_ratio=0.0,
+        )
+        enriched = {
+            "window_id": fallback_win.window_id,
+            "decision_threshold": 3.0,
+            "explanation_narrative": "SOAR playbook triggered from dashboard incident alert.",
+            "recommended_mitigation": "Execute planned cloud containment.",
+            "raw_window_metrics": fallback_win,
+            **alert_dict,
+        }
+        return ThreatAlert.model_validate(enriched)
+
+    def plan_soar_for_alert(
+        self,
+        alert_dict: Dict[str, Any],
+        target_cidr: str = "198.51.100.0/24",
+        workload_target: str = "cloudpulse-api-deployment",
+    ) -> List[Dict[str, Any]]:
+        """Preview planned SOAR actions for a serialized ThreatAlert dictionary."""
+        alert = self._coerce_threat_alert(alert_dict)
+        planned = self.soar_dispatcher.plan_actions_for_alert(
+            alert,
+            target_cidr=target_cidr,
+            workload_target=workload_target,
+        )
+        return [a.model_dump(mode="json") for a in planned]
+
+    def dispatch_soar_for_alert(
+        self,
+        alert_dict: Dict[str, Any],
+        target_cidr: str = "198.51.100.0/24",
+        workload_target: str = "cloudpulse-api-deployment",
+        dry_run: bool = True,
+        require_approval: bool = False,
+        actor: str = "soc-analyst",
+    ) -> List[Dict[str, Any]]:
+        """Dispatch SOAR remediation actions offline for a serialized ThreatAlert."""
+        alert = self._coerce_threat_alert(alert_dict)
+        planned = self.soar_dispatcher.plan_actions_for_alert(
+            alert,
+            target_cidr=target_cidr,
+            workload_target=workload_target,
+        )
+        records = [
+            self.soar_dispatcher.dispatch_action(
+                action,
+                dry_run=dry_run,
+                actor=actor,
+                require_approval=require_approval,
+            )
+            for action in planned
+        ]
+        return [r.model_dump(mode="json") for r in records]
+
+    def get_soar_audit_records(
+        self,
+        limit: int = 50,
+        status_filter: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        """Retrieve SOAR audit trail records with optional status filtering."""
+        exec_status = None
+        if status_filter and status_filter != "ALL":
+            exec_status = ExecutionStatus(status_filter)
+        records = self.soar_dispatcher.audit_log.query(limit=limit, status=exec_status)
+        return [r.model_dump(mode="json") for r in records]
+
+    def approve_soar_execution(
+        self,
+        execution_id: str,
+        analyst: str = "soc-analyst",
+        dry_run: bool = False,
+    ) -> Dict[str, Any]:
+        """Approve and execute a queued PENDING_APPROVAL SOAR action."""
+        rec = self.soar_dispatcher.approve_pending(
+            execution_id=execution_id,
+            analyst=analyst,
+            dry_run=dry_run,
+        )
+        return rec.model_dump(mode="json")
+
+    def rollback_soar_execution(
+        self,
+        execution_id: str,
+        actor: str = "soc-analyst",
+        dry_run: bool = False,
+    ) -> Dict[str, Any]:
+        """Revert an active live SOAR control using its RollbackRegistry snapshot."""
+        rec = self.soar_dispatcher.rollback_execution(
+            execution_id=execution_id,
+            actor=actor,
+            dry_run=dry_run,
+        )
+        return rec.model_dump(mode="json")
+
+    def get_soar_summary(self) -> Dict[str, int]:
+        """Compute live SOAR operational KPIs for the dashboard ribbon."""
+        all_records = self.soar_dispatcher.audit_log.query(limit=500)
+        return {
+            "total_dispatched": len(all_records),
+            "executed_live": sum(1 for r in all_records if r.status == ExecutionStatus.EXECUTED),
+            "dry_run_simulated": sum(1 for r in all_records if r.status == ExecutionStatus.DRY_RUN_SIMULATED),
+            "pending_approval": len(self.soar_dispatcher.list_pending_actions()),
+            "rolled_back": sum(1 for r in all_records if r.status == ExecutionStatus.ROLLED_BACK),
+            "skipped_idempotent": sum(1 for r in all_records if r.status == ExecutionStatus.SKIPPED_IDEMPOTENT),
+            "active_reversible": len(self.soar_dispatcher.rollback_registry.list_reversible()),
+        }

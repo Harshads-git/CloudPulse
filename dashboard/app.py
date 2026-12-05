@@ -28,6 +28,7 @@ from dashboard.components.alert_cards import render_alert_feed, render_xai_deep_
 from dashboard.components.attack_injector import render_attack_injector_panel
 from dashboard.components.live_simulator import render_live_threat_simulator
 from dashboard.components.metrics_panel import render_kpi_ribbon
+from dashboard.components.soar_center import render_soar_remediation_center
 from dashboard.components.timeline_chart import render_temporal_timeline
 from dashboard.engine_bridge import OfflineDetectionEngine
 
@@ -177,8 +178,9 @@ def main() -> None:
     )
 
     # Main Navigation Tabs (Playground First!)
-    tab_simulator, tab_overview, tab_xai, tab_inject, tab_arch = st.tabs([
+    tab_simulator, tab_soar, tab_overview, tab_xai, tab_inject, tab_arch = st.tabs([
         "🎮 Live Input → Output Simulator",
+        "🛡️ SOAR Remediation Center",
         "📊 Pipeline & Telemetry Timeline",
         "🔍 XAI Attribution Deep Dive",
         "⚡ Attack Injection Center",
@@ -187,6 +189,13 @@ def main() -> None:
 
     with tab_simulator:
         render_live_threat_simulator(engine=offline_engine)
+
+    with tab_soar:
+        render_soar_remediation_center(
+            engine=offline_engine,
+            client=client,
+            is_online=settings["is_online"],
+        )
 
     with tab_overview:
         st.subheader("Operational Pipeline KPIs")

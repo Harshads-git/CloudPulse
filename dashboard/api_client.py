@@ -125,3 +125,87 @@ class DashboardApiClient:
             return {"status": "error", "message": f"HTTP {resp.status_code}: {resp.text}"}
         except Exception as err:
             return {"status": "offline", "message": str(err)}
+
+    def dispatch_soar(
+        self,
+        alert_id: Optional[str] = None,
+        threat_hypothesis: Optional[str] = None,
+        target_cidr: str = "198.51.100.0/24",
+        workload_target: str = "cloudpulse-api-deployment",
+        dry_run: bool = True,
+        require_approval: bool = False,
+        actor: str = "soc-analyst",
+    ) -> Dict[str, Any]:
+        """Trigger SOAR remediation planning and dispatch via FastAPI backend."""
+        payload = {
+            "alert_id": alert_id,
+            "threat_hypothesis": threat_hypothesis,
+            "target_cidr": target_cidr,
+            "workload_target": workload_target,
+            "dry_run": dry_run,
+            "require_approval": require_approval,
+            "actor": actor,
+        }
+        try:
+            resp = requests.post(f"{self.base_url}/soar/dispatch", json=payload, timeout=self.timeout_sec * 2)
+            if resp.status_code == 200:
+                return resp.json()
+            return {"status": "error", "message": f"HTTP {resp.status_code}: {resp.text}"}
+        except Exception as err:
+            return {"status": "offline", "message": str(err)}
+
+    def get_soar_audit(
+        self,
+        limit: int = 50,
+        execution_status: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        """Query SOAR execution audit records from FastAPI backend."""
+        params: Dict[str, Any] = {"limit": limit}
+        if execution_status and execution_status != "ALL":
+            params["execution_status"] = execution_status
+        try:
+            resp = requests.get(f"{self.base_url}/soar/audit", params=params, timeout=self.timeout_sec)
+            if resp.status_code == 200:
+                return resp.json().get("records", [])
+            return []
+        except Exception as err:
+            logger.warning("Failed to fetch SOAR audit logs: %s", err)
+            return []
+
+    def approve_soar(
+        self,
+        execution_id: str,
+        analyst: str = "soc-analyst",
+        dry_run: bool = False,
+    ) -> Dict[str, Any]:
+        """Approve a queued PENDING_APPROVAL SOAR action via FastAPI backend."""
+        try:
+            resp = requests.post(
+                f"{self.base_url}/soar/approve/{execution_id}",
+                json={"analyst": analyst, "dry_run": dry_run},
+                timeout=self.timeout_sec * 2,
+            )
+            if resp.status_code == 200:
+                return resp.json()
+            return {"status": "error", "message": f"HTTP {resp.status_code}: {resp.text}"}
+        except Exception as err:
+            return {"status": "offline", "message": str(err)}
+
+    def rollback_soar(
+        self,
+        execution_id: str,
+        analyst: str = "soc-analyst",
+        dry_run: bool = False,
+    ) -> Dict[str, Any]:
+        """Roll back an executed SOAR remediation via FastAPI backend."""
+        try:
+            resp = requests.post(
+                f"{self.base_url}/soar/rollback/{execution_id}",
+                json={"analyst": analyst, "dry_run": dry_run},
+                timeout=self.timeout_sec * 2,
+            )
+            if resp.status_code == 200:
+                return resp.json()
+            return {"status": "error", "message": f"HTTP {resp.status_code}: {resp.text}"}
+        except Exception as err:
+            return {"status": "offline", "message": str(err)}

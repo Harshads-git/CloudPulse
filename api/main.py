@@ -27,9 +27,13 @@ from api.schemas import (
     RawLogIngestRequest,
     RawLogIngestResponse,
     SeverityLevel,
+    SOARActionDecisionRequest,
+    SOARDispatchRequest,
     ThreatAlert,
     WindowAggregate,
 )
+from engine.soar import ExecutionStatus, SOARDispatcher
+from engine.soar_adapters import build_enterprise_soar_dispatcher
 from ingest.parsers import LogFormat, UniversalLogIngestor
 from cloud.queue_consumer import (
     BaseQueueConsumer,
@@ -97,7 +101,10 @@ def _initialize_pipeline_components() -> Dict[str, Any]:
         feature_names=detector.feature_names,
     )
 
-    # 6. Background Ingestion Worker
+    # 6. Active SOAR Dispatcher (Dry-Run safe by default)
+    soar_dispatcher = build_enterprise_soar_dispatcher(dry_run_default=True)
+
+    # 7. Background Ingestion Worker
     worker = TelemetryIngestionWorker(
         queue_consumer=queue,
         window_buffer=window_buffer,
@@ -117,6 +124,7 @@ def _initialize_pipeline_components() -> Dict[str, Any]:
         "detector": detector,
         "ensemble": ensemble,
         "explainer": explainer,
+        "soar_dispatcher": soar_dispatcher,
         "worker": worker,
         "start_time": datetime.now(timezone.utc),
     }
@@ -136,6 +144,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     app.state.detector = components["detector"]
     app.state.ensemble = components["ensemble"]
     app.state.explainer = components["explainer"]
+    app.state.soar_dispatcher = components["soar_dispatcher"]
     app.state.worker = components["worker"]
     app.state.start_time = components["start_time"]
 
@@ -499,3 +508,127 @@ def inject_attack_telemetry(config: AttackInjectionConfig) -> AttackInjectionRes
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to inject attack telemetry: {err}",
         )
+
+
+@app.post("/soar/dispatch", tags=["SOAR"])
+def dispatch_soar_remediation(request: SOARDispatchRequest) -> Dict[str, Any]:
+    """Plan and dispatch SOAR remediation actions for an alert or threat hypothesis."""
+    soar: SOARDispatcher = app.state.soar_dispatcher
+    alert_sink: BaseAlertStorageSink = app.state.alert_sink
+
+    target_alert: Optional[ThreatAlert] = None
+    if request.alert_id:
+        target_alert = alert_sink.get_alert(request.alert_id)
+        if target_alert is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"ThreatAlert '{request.alert_id}' not found.",
+            )
+    elif request.threat_hypothesis:
+        now = datetime.now(timezone.utc)
+        synthetic_window = WindowAggregate(
+            window_start=now,
+            window_end=now,
+            duration_seconds=60.0,
+            request_count=100,
+            request_rate_per_sec=1.67,
+            error_count_4xx=0,
+            error_count_5xx=0,
+            error_rate_4xx=0.0,
+            error_rate_5xx=0.0,
+            mean_duration_ms=50.0,
+            p95_duration_ms=80.0,
+            unique_source_ips=10,
+            unique_users=2,
+            total_request_bytes=1024,
+            total_response_bytes=4096,
+            mean_response_bytes=40.96,
+            auth_failure_count=0,
+            off_hour_ratio=0.0,
+            bot_agent_ratio=0.0,
+        )
+        from api.schemas import DetectorTier
+
+        target_alert = ThreatAlert(
+            window_id=synthetic_window.window_id,
+            detector_tier=DetectorTier.HYBRID_ENSEMBLE,
+            severity=SeverityLevel.HIGH,
+            confidence_score=0.95,
+            anomaly_score=10.0,
+            decision_threshold=3.0,
+            threat_hypothesis=request.threat_hypothesis,
+            explanation_narrative="Manual SOAR dispatch request.",
+            recommended_mitigation="Execute planned cloud containment.",
+            raw_window_metrics=synthetic_window,
+        )
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Either 'alert_id' or 'threat_hypothesis' must be provided.",
+        )
+
+    planned = soar.plan_actions_for_alert(
+        target_alert,
+        target_cidr=request.target_cidr,
+        workload_target=request.workload_target,
+    )
+    records = [
+        soar.dispatch_action(
+            action,
+            dry_run=request.dry_run,
+            actor=request.actor,
+            require_approval=request.require_approval,
+        )
+        for action in planned
+    ]
+    return {
+        "dispatched_count": len(records),
+        "records": [r.model_dump(mode="json") for r in records],
+    }
+
+
+@app.get("/soar/audit", tags=["SOAR"])
+def list_soar_audit(
+    limit: int = 50,
+    execution_status: Optional[ExecutionStatus] = None,
+    alert_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Query SOAR execution audit trail records."""
+    soar: SOARDispatcher = app.state.soar_dispatcher
+    records = soar.audit_log.query(limit=limit, status=execution_status, alert_id=alert_id)
+    return {
+        "count": len(records),
+        "records": [r.model_dump(mode="json") for r in records],
+    }
+
+
+@app.post("/soar/approve/{execution_id}", tags=["SOAR"])
+def approve_soar_action(execution_id: str, request: SOARActionDecisionRequest) -> Dict[str, Any]:
+    """Approve and execute a queued PENDING_APPROVAL SOAR action."""
+    soar: SOARDispatcher = app.state.soar_dispatcher
+    try:
+        rec = soar.approve_pending(
+            execution_id=execution_id,
+            analyst=request.analyst,
+            dry_run=request.dry_run,
+        )
+        return rec.model_dump(mode="json")
+    except KeyError as err:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(err))
+
+
+@app.post("/soar/rollback/{execution_id}", tags=["SOAR"])
+def rollback_soar_action(execution_id: str, request: SOARActionDecisionRequest) -> Dict[str, Any]:
+    """Roll back an executed SOAR remediation using its stored rollback token."""
+    soar: SOARDispatcher = app.state.soar_dispatcher
+    try:
+        rec = soar.rollback_execution(
+            execution_id=execution_id,
+            actor=request.analyst,
+            dry_run=request.dry_run,
+        )
+        return rec.model_dump(mode="json")
+    except KeyError as err:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(err))
+    except ValueError as err:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(err))
