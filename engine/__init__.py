@@ -6,6 +6,14 @@ from engine.explainability import (
     SemanticReasoningEngine,
     ShapExplainerEngine,
 )
+from engine.mitre import (
+    MITRE_TECHNIQUE_CATALOG,
+    TACTIC_ORDER,
+    MITREAssessment,
+    MITREAttackMapper,
+    MITREMappingMatch,
+    MITRETechnique,
+)
 from engine.soar import (
     AdapterExecutionResult,
     BaseRemediationAdapter,
@@ -88,4 +96,10 @@ __all__ = [
     "LinuxFirewallAdapter",
     "build_enterprise_soar_dispatcher",
     "normalize_cidr",
+    "MITRE_TECHNIQUE_CATALOG",
+    "TACTIC_ORDER",
+    "MITREAssessment",
+    "MITREAttackMapper",
+    "MITREMappingMatch",
+    "MITRETechnique",
 ]

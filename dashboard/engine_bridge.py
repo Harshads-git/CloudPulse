@@ -28,6 +28,7 @@ from engine.explainability import (
     ShapExplainerEngine,
 )
 from engine.isolation_forest import HybridThreatEnsemble, IsolationForestDetector
+from engine.mitre import MITREAttackMapper
 from engine.soar import ExecutionStatus
 from engine.soar_adapters import build_enterprise_soar_dispatcher
 from engine.windowing import (
@@ -89,6 +90,7 @@ class OfflineDetectionEngine:
         self.total_events_processed = len(baseline_events)
         self.recent_alerts: List[ThreatAlert] = []
         self.soar_dispatcher = build_enterprise_soar_dispatcher(dry_run_default=True)
+        self.mitre_mapper = MITREAttackMapper()
         logger.info("Offline detection engine initialized successfully.")
 
     @classmethod
@@ -167,6 +169,19 @@ class OfflineDetectionEngine:
             base_risk = 70.0 if alert.severity == SeverityLevel.MEDIUM else (85.0 if alert.severity == SeverityLevel.HIGH else 98.0)
             risk_score = round(min(100.0, base_risk + (alert.confidence_score * 5.0)), 1)
 
+        mitre_assessment: Optional[Dict[str, Any]] = None
+        if is_anomaly:
+            assess = self.mitre_mapper.map_window_and_attributions(
+                threat_hypothesis=hypothesis,
+                window=window,
+                attributions=attributions,
+                alert_id=alert.alert_id if alert else None,
+            )
+            mitre_assessment = {
+                **assess.model_dump(mode="json"),
+                "all_technique_ids": assess.all_technique_ids,
+            }
+
         return {
             "is_anomaly": is_anomaly,
             "risk_score": risk_score,
@@ -187,6 +202,7 @@ class OfflineDetectionEngine:
             "threat_hypothesis": hypothesis,
             "explanation_narrative": narrative,
             "recommended_mitigation": mitigation,
+            "mitre": mitre_assessment,
         }
 
     def inject_attack_batch(
@@ -378,3 +394,13 @@ class OfflineDetectionEngine:
             "skipped_idempotent": sum(1 for r in all_records if r.status == ExecutionStatus.SKIPPED_IDEMPOTENT),
             "active_reversible": len(self.soar_dispatcher.rollback_registry.list_reversible()),
         }
+
+    def get_mitre_matrix_coverage(self) -> Dict[str, Any]:
+        """Compute MITRE ATT&CK tactic/technique matrix coverage across stored alerts."""
+        alerts = self.alert_sink.list_alerts(limit=200)
+        return self.mitre_mapper.get_matrix_coverage(alerts)
+
+    def export_mitre_navigator_layer(self) -> Dict[str, Any]:
+        """Export ATT&CK Navigator v4.5 JSON heatmap layer for offline alerts."""
+        alerts = self.alert_sink.list_alerts(limit=200)
+        return self.mitre_mapper.export_navigator_layer(alerts)

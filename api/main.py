@@ -53,6 +53,7 @@ from engine.explainability import (
     ShapExplainerEngine,
 )
 from engine.isolation_forest import HybridThreatEnsemble, IsolationForestDetector
+from engine.mitre import MITRE_TECHNIQUE_CATALOG, MITREAttackMapper
 from engine.windowing import (
     StreamingWindowBuffer,
     TemporalWindowAggregator,
@@ -101,8 +102,9 @@ def _initialize_pipeline_components() -> Dict[str, Any]:
         feature_names=detector.feature_names,
     )
 
-    # 6. Active SOAR Dispatcher (Dry-Run safe by default)
+    # 6. Active SOAR Dispatcher & MITRE ATT&CK Intel Mapper
     soar_dispatcher = build_enterprise_soar_dispatcher(dry_run_default=True)
+    mitre_mapper = MITREAttackMapper()
 
     # 7. Background Ingestion Worker
     worker = TelemetryIngestionWorker(
@@ -125,6 +127,7 @@ def _initialize_pipeline_components() -> Dict[str, Any]:
         "ensemble": ensemble,
         "explainer": explainer,
         "soar_dispatcher": soar_dispatcher,
+        "mitre_mapper": mitre_mapper,
         "worker": worker,
         "start_time": datetime.now(timezone.utc),
     }
@@ -145,6 +148,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     app.state.ensemble = components["ensemble"]
     app.state.explainer = components["explainer"]
     app.state.soar_dispatcher = components["soar_dispatcher"]
+    app.state.mitre_mapper = components["mitre_mapper"]
     app.state.worker = components["worker"]
     app.state.start_time = components["start_time"]
 
@@ -632,3 +636,48 @@ def rollback_soar_action(execution_id: str, request: SOARActionDecisionRequest) 
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(err))
     except ValueError as err:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(err))
+
+
+@app.get("/intel/mitre/catalog", tags=["Threat Intelligence"])
+def get_mitre_catalog() -> Dict[str, Any]:
+    """Return full MITRE ATT&CK Enterprise technique catalog covered by CloudPulse."""
+    return {
+        "count": len(MITRE_TECHNIQUE_CATALOG),
+        "techniques": {tid: tech.model_dump(mode="json") for tid, tech in MITRE_TECHNIQUE_CATALOG.items()},
+    }
+
+
+@app.get("/intel/mitre/coverage", tags=["Threat Intelligence"])
+def get_mitre_coverage(limit: int = 200) -> Dict[str, Any]:
+    """Aggregate MITRE ATT&CK tactic/technique coverage across stored alerts."""
+    mapper: MITREAttackMapper = app.state.mitre_mapper
+    alert_sink: BaseAlertStorageSink = app.state.alert_sink
+    alerts = alert_sink.list_alerts(limit=limit)
+    return mapper.get_matrix_coverage(alerts)
+
+
+@app.get("/intel/mitre/navigator", tags=["Threat Intelligence"])
+def export_mitre_navigator(limit: int = 200) -> Dict[str, Any]:
+    """Export ATT&CK Navigator v4.5 compatible heatmap JSON layer."""
+    mapper: MITREAttackMapper = app.state.mitre_mapper
+    alert_sink: BaseAlertStorageSink = app.state.alert_sink
+    alerts = alert_sink.list_alerts(limit=limit)
+    return mapper.export_navigator_layer(alerts)
+
+
+@app.get("/intel/mitre/alert/{alert_id}", tags=["Threat Intelligence"])
+def map_alert_to_mitre(alert_id: str) -> Dict[str, Any]:
+    """Map a specific stored ThreatAlert to MITRE ATT&CK tactics and techniques."""
+    mapper: MITREAttackMapper = app.state.mitre_mapper
+    alert_sink: BaseAlertStorageSink = app.state.alert_sink
+    alert = alert_sink.get_alert(alert_id)
+    if alert is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"ThreatAlert '{alert_id}' not found.",
+        )
+    assess = mapper.map_alert(alert)
+    return {
+        **assess.model_dump(mode="json"),
+        "all_technique_ids": assess.all_technique_ids,
+    }
