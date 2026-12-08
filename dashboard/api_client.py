@@ -67,7 +67,7 @@ class DashboardApiClient:
             resp = requests.get(f"{self.base_url}/alerts", params=params, timeout=self.timeout_sec)
             if resp.status_code == 200:
                 data = resp.json()
-                return data.get("alerts", [])
+                return data if isinstance(data, list) else data.get("alerts", [])
             return []
         except Exception as err:
             logger.warning("Failed to fetch alerts from backend: %s", err)
@@ -209,3 +209,33 @@ class DashboardApiClient:
             return {"status": "error", "message": f"HTTP {resp.status_code}: {resp.text}"}
         except Exception as err:
             return {"status": "offline", "message": str(err)}
+
+    def get_mitre_coverage(self, limit: int = 200) -> Dict[str, Any]:
+        """Fetch MITRE ATT&CK matrix coverage aggregated across alerts."""
+        try:
+            resp = requests.get(
+                f"{self.base_url}/intel/mitre/coverage",
+                params={"limit": limit},
+                timeout=self.timeout_sec,
+            )
+            if resp.status_code == 200:
+                return resp.json()
+            return {"total_alerts_mapped": 0, "observed_techniques_count": 0, "total_catalog_techniques": 9, "matrix": []}
+        except Exception as err:
+            logger.warning("Failed to fetch MITRE coverage: %s", err)
+            return {"total_alerts_mapped": 0, "observed_techniques_count": 0, "total_catalog_techniques": 9, "matrix": []}
+
+    def export_mitre_navigator(self, limit: int = 200) -> Dict[str, Any]:
+        """Fetch ATT&CK Navigator v4.5 JSON heatmap layer from backend."""
+        try:
+            resp = requests.get(
+                f"{self.base_url}/intel/mitre/navigator",
+                params={"limit": limit},
+                timeout=self.timeout_sec,
+            )
+            if resp.status_code == 200:
+                return resp.json()
+            return {}
+        except Exception as err:
+            logger.warning("Failed to fetch MITRE Navigator layer: %s", err)
+            return {}

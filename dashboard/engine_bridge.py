@@ -404,3 +404,14 @@ class OfflineDetectionEngine:
         """Export ATT&CK Navigator v4.5 JSON heatmap layer for offline alerts."""
         alerts = self.alert_sink.list_alerts(limit=200)
         return self.mitre_mapper.export_navigator_layer(alerts)
+
+    def seed_threat_hunt_dataset(self) -> int:
+        """Evaluate canonical multi-vector attack presets to populate offline hunt data."""
+        from dashboard.components.live_simulator import get_preset_window
+
+        before_count = len(self.alert_sink.list_alerts(limit=200))
+        for preset in ("ddos", "credential_stuffing", "off_hour", "exfiltration"):
+            win = get_preset_window(preset)
+            self.evaluate_window(win)
+        after_count = len(self.alert_sink.list_alerts(limit=200))
+        return max(0, after_count - before_count)
