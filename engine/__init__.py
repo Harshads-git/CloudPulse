@@ -1,5 +1,14 @@
 """Temporal Threat Detector Engine Package."""
 
+from engine.drift import (
+    ConceptDriftMonitor,
+    DriftReport,
+    DriftStatus,
+    FeatureKSResult,
+    KolmogorovSmirnovDriftTracker,
+    PageHinkleyDetector,
+    PageHinkleyResult,
+)
 from engine.explainability import (
     IncidentResponseRecommender,
     MitigationPlaybook,
@@ -102,4 +111,11 @@ __all__ = [
     "MITREAttackMapper",
     "MITREMappingMatch",
     "MITRETechnique",
+    "ConceptDriftMonitor",
+    "DriftReport",
+    "DriftStatus",
+    "FeatureKSResult",
+    "KolmogorovSmirnovDriftTracker",
+    "PageHinkleyDetector",
+    "PageHinkleyResult",
 ]
