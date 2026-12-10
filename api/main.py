@@ -23,6 +23,7 @@ from api.schemas import (
     HealthResponse,
     IngestionBatch,
     IngestResponse,
+    MLOpsWindowBatchRequest,
     PipelineMetrics,
     RawLogIngestRequest,
     RawLogIngestResponse,
@@ -32,6 +33,8 @@ from api.schemas import (
     ThreatAlert,
     WindowAggregate,
 )
+from engine.calibration import AdaptiveCalibrationManager
+from engine.drift import ConceptDriftMonitor
 from engine.soar import ExecutionStatus, SOARDispatcher
 from engine.soar_adapters import build_enterprise_soar_dispatcher
 from ingest.parsers import LogFormat, UniversalLogIngestor
@@ -102,9 +105,17 @@ def _initialize_pipeline_components() -> Dict[str, Any]:
         feature_names=detector.feature_names,
     )
 
-    # 6. Active SOAR Dispatcher & MITRE ATT&CK Intel Mapper
+    # 6. Active SOAR Dispatcher, MITRE Mapper, & Adaptive MLOps Calibration
     soar_dispatcher = build_enterprise_soar_dispatcher(dry_run_default=True)
     mitre_mapper = MITREAttackMapper()
+    drift_monitor = ConceptDriftMonitor().fit_reference(baseline_windows)
+    calibration_manager = AdaptiveCalibrationManager(
+        detector=detector,
+        stat_engine=stat_engine,
+        drift_monitor=drift_monitor,
+        explainer=explainer,
+        ensemble=ensemble,
+    )
 
     # 7. Background Ingestion Worker
     worker = TelemetryIngestionWorker(
@@ -128,6 +139,8 @@ def _initialize_pipeline_components() -> Dict[str, Any]:
         "explainer": explainer,
         "soar_dispatcher": soar_dispatcher,
         "mitre_mapper": mitre_mapper,
+        "drift_monitor": drift_monitor,
+        "calibration_manager": calibration_manager,
         "worker": worker,
         "start_time": datetime.now(timezone.utc),
     }
@@ -149,6 +162,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     app.state.explainer = components["explainer"]
     app.state.soar_dispatcher = components["soar_dispatcher"]
     app.state.mitre_mapper = components["mitre_mapper"]
+    app.state.drift_monitor = components["drift_monitor"]
+    app.state.calibration_manager = components["calibration_manager"]
     app.state.worker = components["worker"]
     app.state.start_time = components["start_time"]
 
@@ -681,3 +696,70 @@ def map_alert_to_mitre(alert_id: str) -> Dict[str, Any]:
         **assess.model_dump(mode="json"),
         "all_technique_ids": assess.all_technique_ids,
     }
+
+
+@app.get("/mlops/status", tags=["MLOps & Drift"])
+def get_mlops_calibration_status() -> Dict[str, Any]:
+    """Return adaptive threshold calibration status, drift report, and history."""
+    cal_mgr: AdaptiveCalibrationManager = app.state.calibration_manager
+    drift_mon: ConceptDriftMonitor = app.state.drift_monitor
+    return {
+        "calibration": cal_mgr.get_status(),
+        "last_drift_report": drift_mon.last_report.model_dump(mode="json") if drift_mon.last_report else None,
+        "history": [h.model_dump(mode="json") for h in cal_mgr.get_history(limit=20)],
+    }
+
+
+@app.post("/mlops/observe", tags=["MLOps & Drift"])
+def observe_windows_for_drift(request: MLOpsWindowBatchRequest) -> Dict[str, Any]:
+    """Feed telemetry windows into drift monitor and trigger online recalibration if needed."""
+    cal_mgr: AdaptiveCalibrationManager = app.state.calibration_manager
+    calibrations: List[Dict[str, Any]] = []
+    accepted = 0
+    rejected = 0
+    last_report = None
+
+    for w in request.windows:
+        res = cal_mgr.observe_and_adapt(w)
+        if res["candidate_accepted"]:
+            accepted += 1
+        else:
+            rejected += 1
+        if res["drift_report"] is not None:
+            last_report = res["drift_report"]
+        if res["calibration_triggered"] and res["calibration_event"] is not None:
+            calibrations.append(res["calibration_event"].model_dump(mode="json"))
+
+    return {
+        "windows_submitted": len(request.windows),
+        "candidates_accepted": accepted,
+        "poison_rejected": rejected,
+        "calibrations_triggered": len(calibrations),
+        "calibrations": calibrations,
+        "drift_report": last_report.model_dump(mode="json") if last_report else None,
+        "status": cal_mgr.get_status(),
+    }
+
+
+@app.post("/mlops/recalibrate", tags=["MLOps & Drift"])
+def trigger_manual_recalibration(request: MLOpsWindowBatchRequest) -> Dict[str, Any]:
+    """Perform immediate zero-downtime model & threshold recalibration without restart."""
+    cal_mgr: AdaptiveCalibrationManager = app.state.calibration_manager
+    if request.target_fpr is not None:
+        cal_mgr.policy.target_fpr = request.target_fpr
+    try:
+        event = cal_mgr.recalibrate_from_windows(
+            request.windows,
+            trigger_reason=request.trigger_reason,
+            bypass_poison_filter=request.bypass_poison_filter,
+        )
+        return {
+            "status": "recalibrated",
+            "event": event.model_dump(mode="json"),
+            "mlops_status": cal_mgr.get_status(),
+        }
+    except ValueError as err:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(err),
+        )

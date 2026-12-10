@@ -22,6 +22,8 @@ from api.schemas import (
 from cloud.queue_consumer import InMemoryQueueConsumer
 from cloud.storage_sink import InMemoryAlertSink
 from data.synthetic_generator import SyntheticTelemetryGenerator
+from engine.calibration import AdaptiveCalibrationManager
+from engine.drift import ConceptDriftMonitor
 from engine.explainability import (
     IncidentResponseRecommender,
     SemanticReasoningEngine,
@@ -91,6 +93,14 @@ class OfflineDetectionEngine:
         self.recent_alerts: List[ThreatAlert] = []
         self.soar_dispatcher = build_enterprise_soar_dispatcher(dry_run_default=True)
         self.mitre_mapper = MITREAttackMapper()
+        self.drift_monitor = ConceptDriftMonitor().fit_reference(self.baseline_windows)
+        self.calibration_manager = AdaptiveCalibrationManager(
+            detector=self.detector,
+            stat_engine=self.stat_engine,
+            drift_monitor=self.drift_monitor,
+            explainer=self.explainer,
+            ensemble=self.ensemble,
+        )
         logger.info("Offline detection engine initialized successfully.")
 
     @classmethod
@@ -415,3 +425,24 @@ class OfflineDetectionEngine:
             self.evaluate_window(win)
         after_count = len(self.alert_sink.list_alerts(limit=200))
         return max(0, after_count - before_count)
+
+    def get_mlops_status(self) -> Dict[str, Any]:
+        """Return concept drift summary, active calibration state, and history."""
+        last_rep = self.drift_monitor.last_report
+        return {
+            "calibration": self.calibration_manager.get_status(),
+            "last_drift_report": last_rep.model_dump(mode="json") if last_rep else None,
+            "history": [h.model_dump(mode="json") for h in self.calibration_manager.get_history(limit=10)],
+        }
+
+    def trigger_online_recalibration(
+        self,
+        new_windows: List[WindowAggregate],
+        reason: str = "Offline engine recalibration",
+    ) -> Dict[str, Any]:
+        """Hot-swap baseline model, statistical filters, and SHAP background without restart."""
+        event = self.calibration_manager.recalibrate_from_windows(
+            new_baseline_windows=new_windows,
+            trigger_reason=reason,
+        )
+        return event.model_dump(mode="json")

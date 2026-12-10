@@ -452,3 +452,12 @@ class SOARActionDecisionRequest(BaseModel):
 
     analyst: str = Field(default="soc-analyst")
     dry_run: bool = Field(default=False)
+
+
+class MLOpsWindowBatchRequest(BaseModel):
+    """Batch of temporal windows submitted for drift observation or online recalibration."""
+
+    windows: List[WindowAggregate] = Field(..., min_length=1)
+    trigger_reason: str = Field(default="Manual API recalibration")
+    target_fpr: Optional[float] = Field(default=None, ge=0.001, le=0.25)
+    bypass_poison_filter: bool = Field(default=False)

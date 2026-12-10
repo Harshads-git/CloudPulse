@@ -1,5 +1,10 @@
 """Temporal Threat Detector Engine Package."""
 
+from engine.calibration import (
+    AdaptiveCalibrationManager,
+    CalibrationEvent,
+    CalibrationPolicy,
+)
 from engine.drift import (
     ConceptDriftMonitor,
     DriftReport,
@@ -118,4 +123,7 @@ __all__ = [
     "KolmogorovSmirnovDriftTracker",
     "PageHinkleyDetector",
     "PageHinkleyResult",
+    "AdaptiveCalibrationManager",
+    "CalibrationEvent",
+    "CalibrationPolicy",
 ]
