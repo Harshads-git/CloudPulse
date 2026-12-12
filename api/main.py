@@ -10,10 +10,12 @@ import logging
 from typing import Any, AsyncGenerator, Dict, List, Optional, Union
 import uuid
 
-from fastapi import FastAPI, HTTPException, status
+from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from api.schemas import (
+    APIKeyCreateRequest,
     AttackInjectionConfig,
     AttackInjectionResponse,
     BatchIngestResponse,
@@ -31,7 +33,15 @@ from api.schemas import (
     SOARActionDecisionRequest,
     SOARDispatchRequest,
     ThreatAlert,
+    TokenRequest,
+    TokenResponse,
     WindowAggregate,
+)
+from api.security import (
+    AuthenticationError,
+    AuthorizationError,
+    Role,
+    SecurityManager,
 )
 from engine.calibration import AdaptiveCalibrationManager
 from engine.drift import ConceptDriftMonitor
@@ -105,7 +115,7 @@ def _initialize_pipeline_components() -> Dict[str, Any]:
         feature_names=detector.feature_names,
     )
 
-    # 6. Active SOAR Dispatcher, MITRE Mapper, & Adaptive MLOps Calibration
+    # 6. Active SOAR Dispatcher, MITRE Mapper, Adaptive MLOps, & Enterprise Security
     soar_dispatcher = build_enterprise_soar_dispatcher(dry_run_default=True)
     mitre_mapper = MITREAttackMapper()
     drift_monitor = ConceptDriftMonitor().fit_reference(baseline_windows)
@@ -116,6 +126,7 @@ def _initialize_pipeline_components() -> Dict[str, Any]:
         explainer=explainer,
         ensemble=ensemble,
     )
+    security_manager = SecurityManager()
 
     # 7. Background Ingestion Worker
     worker = TelemetryIngestionWorker(
@@ -141,6 +152,7 @@ def _initialize_pipeline_components() -> Dict[str, Any]:
         "mitre_mapper": mitre_mapper,
         "drift_monitor": drift_monitor,
         "calibration_manager": calibration_manager,
+        "security_manager": security_manager,
         "worker": worker,
         "start_time": datetime.now(timezone.utc),
     }
@@ -164,6 +176,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     app.state.mitre_mapper = components["mitre_mapper"]
     app.state.drift_monitor = components["drift_monitor"]
     app.state.calibration_manager = components["calibration_manager"]
+    app.state.security_manager = components["security_manager"]
     app.state.worker = components["worker"]
     app.state.start_time = components["start_time"]
 
@@ -198,6 +211,39 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def rbac_security_middleware(request: Request, call_next):
+    """Enforce JWT Bearer / API Key authentication and RBAC permissions."""
+    if request.method.upper() == "OPTIONS":
+        return await call_next(request)
+
+    sec_mgr: Optional[SecurityManager] = getattr(app.state, "security_manager", None)
+    if sec_mgr is None:
+        return await call_next(request)
+
+    try:
+        principal = sec_mgr.authorize_headers(
+            method=request.method,
+            path=request.url.path,
+            authorization_header=request.headers.get("Authorization"),
+            api_key_header=request.headers.get("X-API-Key"),
+        )
+        request.state.principal = principal
+    except AuthenticationError as auth_err:
+        return JSONResponse(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            content={"detail": str(auth_err)},
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    except AuthorizationError as authz_err:
+        return JSONResponse(
+            status_code=status.HTTP_403_FORBIDDEN,
+            content={"detail": str(authz_err)},
+        )
+
+    return await call_next(request)
 
 
 @app.get("/", tags=["Root"])
@@ -763,3 +809,86 @@ def trigger_manual_recalibration(request: MLOpsWindowBatchRequest) -> Dict[str, 
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(err),
         )
+
+
+@app.post("/auth/token", response_model=TokenResponse, tags=["Security & RBAC"])
+def issue_jwt_token(request: TokenRequest) -> TokenResponse:
+    """Authenticate credentials and issue an RFC 7519 HS256 JWT Bearer token."""
+    sec_mgr: SecurityManager = app.state.security_manager
+    try:
+        token, role, expires_in = sec_mgr.authenticate_user(request.username, request.password)
+        return TokenResponse(access_token=token, expires_in=expires_in, role=role.value)
+    except AuthenticationError as err:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=str(err),
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+
+@app.post("/auth/revoke", tags=["Security & RBAC"])
+def revoke_current_token(request: Request) -> Dict[str, Any]:
+    """Revoke the caller's active Bearer JWT immediately."""
+    sec_mgr: SecurityManager = app.state.security_manager
+    auth_header = request.headers.get("Authorization", "")
+    if not auth_header.lower().startswith("bearer "):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Bearer JWT in Authorization header is required for revocation.",
+        )
+    jti = sec_mgr.jwt_manager.revoke_token(auth_header[7:].strip())
+    return {"status": "revoked", "jti": jti}
+
+
+@app.get("/auth/me", tags=["Security & RBAC"])
+def get_current_principal(request: Request) -> Dict[str, Any]:
+    """Return active authenticated identity, role, and enforcement mode."""
+    sec_mgr: SecurityManager = app.state.security_manager
+    principal = getattr(request.state, "principal", None)
+    return {
+        "enforce_auth": sec_mgr.enforce_auth,
+        "principal": principal.model_dump(mode="json") if principal else None,
+    }
+
+
+@app.post("/auth/keys", status_code=status.HTTP_201_CREATED, tags=["Security & RBAC"])
+def create_api_key(body: APIKeyCreateRequest, request: Request) -> Dict[str, Any]:
+    """Provision a new scoped API Key (ADMIN role required)."""
+    sec_mgr: SecurityManager = app.state.security_manager
+    try:
+        role = Role(body.role.upper())
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid role '{body.role}'. Must be VIEWER, ANALYST, or ADMIN.",
+        )
+    principal = getattr(request.state, "principal", None)
+    owner = principal.subject if principal else "admin"
+    raw_key, record = sec_mgr.api_key_manager.create_key(
+        name=body.name,
+        role=role,
+        owner=owner,
+        expires_in_days=body.expires_in_days,
+    )
+    return {
+        "api_key": raw_key,
+        "metadata": record.model_dump(mode="json"),
+        "warning": "Store this API key securely; the plaintext secret will not be displayed again.",
+    }
+
+
+@app.get("/auth/keys", tags=["Security & RBAC"])
+def list_api_keys() -> Dict[str, Any]:
+    """List provisioned API Key metadata records without exposing secrets."""
+    sec_mgr: SecurityManager = app.state.security_manager
+    keys = sec_mgr.api_key_manager.list_keys()
+    return {"count": len(keys), "keys": [k.model_dump(mode="json") for k in keys]}
+
+
+@app.delete("/auth/keys/{key_id}", tags=["Security & RBAC"])
+def revoke_api_key(key_id: str) -> Dict[str, Any]:
+    """Revoke an active API Key immediately (ADMIN role required)."""
+    sec_mgr: SecurityManager = app.state.security_manager
+    if not sec_mgr.api_key_manager.revoke_key(key_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"API key '{key_id}' not found.")
+    return {"status": "revoked", "key_id": key_id}

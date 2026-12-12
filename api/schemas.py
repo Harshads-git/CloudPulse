@@ -461,3 +461,27 @@ class MLOpsWindowBatchRequest(BaseModel):
     trigger_reason: str = Field(default="Manual API recalibration")
     target_fpr: Optional[float] = Field(default=None, ge=0.001, le=0.25)
     bypass_poison_filter: bool = Field(default=False)
+
+
+class TokenRequest(BaseModel):
+    """Login credentials payload for JWT Bearer issuance."""
+
+    username: str = Field(..., min_length=1)
+    password: str = Field(..., min_length=1)
+
+
+class TokenResponse(BaseModel):
+    """OAuth2-style Bearer JWT issuance response."""
+
+    access_token: str
+    token_type: str = "bearer"
+    expires_in: int
+    role: str
+
+
+class APIKeyCreateRequest(BaseModel):
+    """Payload to mint a new role-scoped API key."""
+
+    name: str = Field(..., min_length=1, max_length=64)
+    role: str = Field(default="ANALYST")
+    expires_in_days: Optional[int] = Field(default=90, ge=1, le=365)
