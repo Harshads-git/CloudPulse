@@ -294,7 +294,15 @@ class _UserAccount:
     password_hash: bytes
 
 
-PUBLIC_PATHS = frozenset({"/", "/health", "/docs", "/redoc", "/openapi.json", "/auth/token"})
+PUBLIC_PATHS = frozenset({
+    "/",
+    "/health",
+    "/docs",
+    "/redoc",
+    "/openapi.json",
+    "/auth/token",
+    "/prometheus/metrics",
+})
 
 
 class SecurityManager:

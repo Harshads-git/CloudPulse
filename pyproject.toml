@@ -32,4 +32,4 @@ dependencies = [
 cloudpulse-ingest = "ingest.cli:main"
 
 [tool.setuptools.packages.find]
-include = ["api*", "cloud*", "dashboard*", "data*", "engine*", "ingest*", "benchmarks*"]
+include = ["api*", "cloud*", "dashboard*", "data*", "engine*", "ingest*", "observability*", "benchmarks*"]

@@ -53,6 +53,7 @@ COPY cloud/ /app/cloud/
 COPY data/ /app/data/
 COPY engine/ /app/engine/
 COPY ingest/ /app/ingest/
+COPY observability/ /app/observability/
 COPY dashboard/ /app/dashboard/
 COPY tests/ /app/tests/
 

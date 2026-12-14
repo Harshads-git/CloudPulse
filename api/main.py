@@ -7,12 +7,13 @@ explainable AI (SHAP) attributions, stored threat alerts, attack injections, and
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import logging
+import time
 from typing import Any, AsyncGenerator, Dict, List, Optional, Union
 import uuid
 
 from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 
 from api.schemas import (
     APIKeyCreateRequest,
@@ -48,6 +49,7 @@ from engine.drift import ConceptDriftMonitor
 from engine.soar import ExecutionStatus, SOARDispatcher
 from engine.soar_adapters import build_enterprise_soar_dispatcher
 from ingest.parsers import LogFormat, UniversalLogIngestor
+from observability.telemetry import PROMETHEUS_CONTENT_TYPE, ObservabilityManager
 from cloud.queue_consumer import (
     BaseQueueConsumer,
     TelemetryIngestionWorker,
@@ -127,6 +129,7 @@ def _initialize_pipeline_components() -> Dict[str, Any]:
         ensemble=ensemble,
     )
     security_manager = SecurityManager()
+    observability = ObservabilityManager(service_name="cloudpulse-api")
 
     # 7. Background Ingestion Worker
     worker = TelemetryIngestionWorker(
@@ -153,6 +156,7 @@ def _initialize_pipeline_components() -> Dict[str, Any]:
         "drift_monitor": drift_monitor,
         "calibration_manager": calibration_manager,
         "security_manager": security_manager,
+        "observability": observability,
         "worker": worker,
         "start_time": datetime.now(timezone.utc),
     }
@@ -177,6 +181,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     app.state.drift_monitor = components["drift_monitor"]
     app.state.calibration_manager = components["calibration_manager"]
     app.state.security_manager = components["security_manager"]
+    app.state.observability = components["observability"]
     app.state.worker = components["worker"]
     app.state.start_time = components["start_time"]
 
@@ -244,6 +249,44 @@ async def rbac_security_middleware(request: Request, call_next):
         )
 
     return await call_next(request)
+
+
+@app.middleware("http")
+async def observability_tracing_middleware(request: Request, call_next):
+    """Wrap every request in an OpenTelemetry span and emit Prometheus HTTP metrics."""
+    obs: Optional[ObservabilityManager] = getattr(app.state, "observability", None)
+    if obs is None:
+        return await call_next(request)
+
+    start_perf = time.perf_counter()
+    incoming_tp = request.headers.get("traceparent")
+    with obs.tracer.start_as_current_span(
+        name=f"http.{request.method.upper()} {request.url.path}",
+        attributes={"http.method": request.method.upper(), "http.target": request.url.path},
+        external_traceparent=incoming_tp,
+    ) as span_handle:
+        response = await call_next(request)
+        span_handle.set_attribute("http.status_code", response.status_code)
+        if response.status_code >= 500:
+            span_handle.span.status_code = "ERROR"
+
+    elapsed_sec = time.perf_counter() - start_perf
+    obs.registry.inc_counter(
+        "cloudpulse_http_requests_total",
+        labels={
+            "method": request.method.upper(),
+            "path": request.url.path,
+            "status": str(response.status_code),
+        },
+    )
+    obs.registry.observe_histogram(
+        "cloudpulse_http_request_duration_seconds",
+        elapsed_sec,
+        labels={"method": request.method.upper(), "path": request.url.path},
+    )
+    response.headers["X-Trace-Id"] = span_handle.span.trace_id
+    response.headers["traceparent"] = span_handle.span.traceparent
+    return response
 
 
 @app.get("/", tags=["Root"])
@@ -314,8 +357,11 @@ def get_pipeline_metrics() -> PipelineMetrics:
 def ingest_event(event: CloudTelemetryLog) -> IngestResponse:
     """Ingest a single cloud telemetry event into the message queue."""
     queue: BaseQueueConsumer = app.state.queue
+    obs: ObservabilityManager = app.state.observability
     try:
-        msg_id = queue.send_message(event)
+        with obs.trace_stage("ingest", attributes={"batch_size": 1, "source": "single"}):
+            msg_id = queue.send_message(event)
+            obs.registry.inc_counter("cloudpulse_events_ingested_total", amount=1.0, labels={"source": "single"})
         return IngestResponse(
             status="accepted",
             event_id=event.event_id,
@@ -354,8 +400,15 @@ def ingest_batch(payload: Union[IngestionBatch, List[CloudTelemetryLog]]) -> Bat
         )
 
     batch_id = payload.batch_id if isinstance(payload, IngestionBatch) else str(uuid.uuid4())
+    obs: ObservabilityManager = app.state.observability
     try:
-        msg_ids = queue.send_batch(events)
+        with obs.trace_stage("ingest", attributes={"batch_size": len(events), "source": "batch"}):
+            msg_ids = queue.send_batch(events)
+            obs.registry.inc_counter(
+                "cloudpulse_events_ingested_total",
+                amount=float(len(events)),
+                labels={"source": "batch"},
+            )
         return BatchIngestResponse(
             status="accepted",
             batch_id=batch_id,
@@ -398,6 +451,7 @@ def ingest_raw_cloud_logs(request: RawLogIngestRequest) -> RawLogIngestResponse:
         )
 
     msg_ids: List[str] = []
+    obs: ObservabilityManager = app.state.observability
     if request.enqueue and result.events:
         if len(result.events) > 5000:
             raise HTTPException(
@@ -405,7 +459,16 @@ def ingest_raw_cloud_logs(request: RawLogIngestRequest) -> RawLogIngestResponse:
                 detail=f"Parsed event count {len(result.events)} exceeds maximum batch limit of 5000.",
             )
         queue: BaseQueueConsumer = app.state.queue
-        msg_ids = queue.send_batch(result.events)
+        with obs.trace_stage(
+            "ingest",
+            attributes={"batch_size": len(result.events), "format": result.detected_format.value},
+        ):
+            msg_ids = queue.send_batch(result.events)
+            obs.registry.inc_counter(
+                "cloudpulse_events_ingested_total",
+                amount=float(len(result.events)),
+                labels={"source": f"raw_{result.detected_format.value}"},
+            )
 
     return RawLogIngestResponse(
         status="accepted" if request.enqueue else "parsed",
@@ -425,39 +488,46 @@ def detect_anomalies(request: DetectionRequest) -> DetectionResponse:
     ensemble: HybridThreatEnsemble = app.state.ensemble
     explainer: ShapExplainerEngine = app.state.explainer
     alert_sink: BaseAlertStorageSink = app.state.alert_sink
+    obs: ObservabilityManager = app.state.observability
 
     target_window: Optional[WindowAggregate] = None
 
     if request.window is not None:
         target_window = request.window
     elif request.events:
-        min_time = min(e.timestamp for e in request.events)
-        max_time = max(e.timestamp for e in request.events)
-        duration = max(1.0, (max_time - min_time).total_seconds())
-        target_window = compute_window_features(
-            events=request.events,
-            window_start=min_time,
-            window_end=max_time,
-        )
+        with obs.trace_stage("windowing", attributes={"event_count": len(request.events)}):
+            min_time = min(e.timestamp for e in request.events)
+            max_time = max(e.timestamp for e in request.events)
+            target_window = compute_window_features(
+                events=request.events,
+                window_start=min_time,
+                window_end=max_time,
+            )
     else:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Either 'window' or 'events' must be provided in DetectionRequest.",
         )
 
-    alert = ensemble.evaluate(target_window)
+    with obs.trace_stage("ensemble_eval", attributes={"window_id": target_window.window_id}):
+        alert = ensemble.evaluate(target_window)
 
     if alert is not None:
+        obs.registry.inc_counter(
+            "cloudpulse_alerts_emitted_total",
+            labels={"severity": str(alert.severity.value), "tier": str(alert.detector_tier.value)},
+        )
         # Enrich alert with SHAP attribution and semantic reasoning
         try:
-            attributions = explainer.explain_window(target_window, top_k=4)
-            alert.top_contributions = attributions
-            hyp, nar = SemanticReasoningEngine.infer_threat_semantics(attributions, target_window)
-            alert.threat_hypothesis = hyp
-            alert.explanation_narrative = nar
-            playbook = IncidentResponseRecommender.get_playbook(hyp)
-            if playbook:
-                alert.recommended_mitigation = playbook.mitigation_summary
+            with obs.trace_stage("shap_xai", attributes={"window_id": target_window.window_id}):
+                attributions = explainer.explain_window(target_window, top_k=4)
+                alert.top_contributions = attributions
+                hyp, nar = SemanticReasoningEngine.infer_threat_semantics(attributions, target_window)
+                alert.threat_hypothesis = hyp
+                alert.explanation_narrative = nar
+                playbook = IncidentResponseRecommender.get_playbook(hyp)
+                if playbook:
+                    alert.recommended_mitigation = playbook.mitigation_summary
         except Exception as xai_err:
             logger.warning("XAI attribution error during on-demand detection: %s", xai_err)
 
@@ -632,20 +702,27 @@ def dispatch_soar_remediation(request: SOARDispatchRequest) -> Dict[str, Any]:
             detail="Either 'alert_id' or 'threat_hypothesis' must be provided.",
         )
 
-    planned = soar.plan_actions_for_alert(
-        target_alert,
-        target_cidr=request.target_cidr,
-        workload_target=request.workload_target,
-    )
-    records = [
-        soar.dispatch_action(
-            action,
-            dry_run=request.dry_run,
-            actor=request.actor,
-            require_approval=request.require_approval,
+    obs: ObservabilityManager = app.state.observability
+    with obs.trace_stage("soar_dispatch", attributes={"dry_run": request.dry_run}):
+        planned = soar.plan_actions_for_alert(
+            target_alert,
+            target_cidr=request.target_cidr,
+            workload_target=request.workload_target,
         )
-        for action in planned
-    ]
+        records = [
+            soar.dispatch_action(
+                action,
+                dry_run=request.dry_run,
+                actor=request.actor,
+                require_approval=request.require_approval,
+            )
+            for action in planned
+        ]
+        for rec in records:
+            obs.registry.inc_counter(
+                "cloudpulse_soar_actions_total",
+                labels={"action_type": rec.action_type.value, "status": rec.status.value},
+            )
     return {
         "dispatched_count": len(records),
         "records": [r.model_dump(mode="json") for r in records],
@@ -794,11 +871,14 @@ def trigger_manual_recalibration(request: MLOpsWindowBatchRequest) -> Dict[str, 
     if request.target_fpr is not None:
         cal_mgr.policy.target_fpr = request.target_fpr
     try:
-        event = cal_mgr.recalibrate_from_windows(
-            request.windows,
-            trigger_reason=request.trigger_reason,
-            bypass_poison_filter=request.bypass_poison_filter,
-        )
+        obs: ObservabilityManager = app.state.observability
+        with obs.trace_stage("mlops_recalibrate", attributes={"window_count": len(request.windows)}):
+            event = cal_mgr.recalibrate_from_windows(
+                request.windows,
+                trigger_reason=request.trigger_reason,
+                bypass_poison_filter=request.bypass_poison_filter,
+            )
+            obs.registry.inc_counter("cloudpulse_mlops_calibrations_total")
         return {
             "status": "recalibrated",
             "event": event.model_dump(mode="json"),
@@ -892,3 +972,37 @@ def revoke_api_key(key_id: str) -> Dict[str, Any]:
     if not sec_mgr.api_key_manager.revoke_key(key_id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"API key '{key_id}' not found.")
     return {"status": "revoked", "key_id": key_id}
+
+
+@app.get("/prometheus/metrics", tags=["Observability"])
+def scrape_prometheus_metrics() -> PlainTextResponse:
+    """Expose standard Prometheus Text Exposition Format v0.0.4 metrics."""
+    obs: ObservabilityManager = app.state.observability
+    queue: BaseQueueConsumer = app.state.queue
+    detector: IsolationForestDetector = app.state.detector
+    cal_mgr: AdaptiveCalibrationManager = app.state.calibration_manager
+    drift_mon: ConceptDriftMonitor = app.state.drift_monitor
+
+    cal_status = cal_mgr.get_status()
+    obs.registry.set_gauge("cloudpulse_queue_depth", float(queue.get_queue_depth()))
+    obs.registry.set_gauge("cloudpulse_dlq_depth", float(queue.get_dlq_depth()))
+    obs.registry.set_gauge("cloudpulse_detector_ready", 1.0 if detector.is_fitted else 0.0)
+    obs.registry.set_gauge("cloudpulse_baseline_request_mean", float(cal_status.get("baseline_request_mean", 0.0)))
+    obs.registry.set_gauge(
+        "cloudpulse_model_drift_score",
+        float(drift_mon.last_report.drift_score) if drift_mon.last_report else 0.0,
+    )
+
+    body = obs.registry.render_prometheus_text()
+    return PlainTextResponse(content=body, media_type=PROMETHEUS_CONTENT_TYPE)
+
+
+@app.get("/observability/traces", tags=["Observability"])
+def list_otel_traces(limit: int = 50, trace_id: Optional[str] = None) -> Dict[str, Any]:
+    """Inspect recent OpenTelemetry distributed trace spans across pipeline stages."""
+    obs: ObservabilityManager = app.state.observability
+    spans = obs.tracer.get_spans(limit=limit, trace_id=trace_id)
+    return {
+        "count": len(spans),
+        "spans": [s.model_dump(mode="json") for s in spans],
+    }
