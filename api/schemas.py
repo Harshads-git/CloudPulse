@@ -485,3 +485,23 @@ class APIKeyCreateRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=64)
     role: str = Field(default="ANALYST")
     expires_in_days: Optional[int] = Field(default=90, ge=1, le=365)
+
+
+class WebhookTargetCreateRequest(BaseModel):
+    """Payload to register an outbound SIEM webhook endpoint."""
+
+    name: str = Field(..., min_length=1, max_length=80)
+    url: str = Field(..., min_length=8)
+    siem_format: str = Field(default="generic_json")
+    min_severity: SeverityLevel = Field(default=SeverityLevel.MEDIUM)
+    hmac_secret: Optional[str] = None
+    headers: Dict[str, str] = Field(default_factory=dict)
+    enabled: bool = True
+
+
+class SIEMDispatchRequest(BaseModel):
+    """Payload to dispatch an alert to registered SIEM webhook destinations."""
+
+    alert_id: Optional[str] = None
+    dry_run: bool = False
+    target_ids: Optional[List[str]] = None

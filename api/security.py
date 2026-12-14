@@ -374,6 +374,8 @@ class SecurityManager:
             return Role.ADMIN
         if path.startswith("/soar/") and upper_method != "GET":
             return Role.ADMIN
+        if path.startswith("/siem/") and upper_method != "GET":
+            return Role.ADMIN
 
         # Analyst mutating operational ingestion & detection routes
         if upper_method != "GET":

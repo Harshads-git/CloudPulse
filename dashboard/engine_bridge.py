@@ -20,6 +20,7 @@ from api.schemas import (
     WindowAggregate,
 )
 from cloud.queue_consumer import InMemoryQueueConsumer
+from cloud.siem import STIX2Exporter
 from cloud.storage_sink import InMemoryAlertSink
 from data.synthetic_generator import SyntheticTelemetryGenerator
 from engine.calibration import AdaptiveCalibrationManager
@@ -93,6 +94,7 @@ class OfflineDetectionEngine:
         self.recent_alerts: List[ThreatAlert] = []
         self.soar_dispatcher = build_enterprise_soar_dispatcher(dry_run_default=True)
         self.mitre_mapper = MITREAttackMapper()
+        self.stix_exporter = STIX2Exporter(mitre_mapper=self.mitre_mapper)
         self.drift_monitor = ConceptDriftMonitor().fit_reference(self.baseline_windows)
         self.calibration_manager = AdaptiveCalibrationManager(
             detector=self.detector,
@@ -414,6 +416,11 @@ class OfflineDetectionEngine:
         """Export ATT&CK Navigator v4.5 JSON heatmap layer for offline alerts."""
         alerts = self.alert_sink.list_alerts(limit=200)
         return self.mitre_mapper.export_navigator_layer(alerts)
+
+    def export_stix_bundle(self, limit: int = 50) -> Dict[str, Any]:
+        """Export recent alerts as an OASIS STIX 2.1 Threat Intelligence Bundle."""
+        alerts = self.alert_sink.list_alerts(limit=limit)
+        return self.stix_exporter.export_bundle(alerts)
 
     def seed_threat_hunt_dataset(self) -> int:
         """Evaluate canonical multi-vector attack presets to populate offline hunt data."""

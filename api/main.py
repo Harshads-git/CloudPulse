@@ -31,11 +31,13 @@ from api.schemas import (
     RawLogIngestRequest,
     RawLogIngestResponse,
     SeverityLevel,
+    SIEMDispatchRequest,
     SOARActionDecisionRequest,
     SOARDispatchRequest,
     ThreatAlert,
     TokenRequest,
     TokenResponse,
+    WebhookTargetCreateRequest,
     WindowAggregate,
 )
 from api.security import (
@@ -55,6 +57,7 @@ from cloud.queue_consumer import (
     TelemetryIngestionWorker,
     get_queue_consumer,
 )
+from cloud.siem import SIEMFormat, SIEMWebhookDispatcher, STIX2Exporter, WebhookTarget
 from cloud.storage_sink import (
     BaseAlertStorageSink,
     BaseTelemetryArchiver,
@@ -130,6 +133,8 @@ def _initialize_pipeline_components() -> Dict[str, Any]:
     )
     security_manager = SecurityManager()
     observability = ObservabilityManager(service_name="cloudpulse-api")
+    siem_exporter = STIX2Exporter(mitre_mapper=mitre_mapper)
+    siem_dispatcher = SIEMWebhookDispatcher(stix_exporter=siem_exporter)
 
     # 7. Background Ingestion Worker
     worker = TelemetryIngestionWorker(
@@ -157,6 +162,8 @@ def _initialize_pipeline_components() -> Dict[str, Any]:
         "calibration_manager": calibration_manager,
         "security_manager": security_manager,
         "observability": observability,
+        "siem_exporter": siem_exporter,
+        "siem_dispatcher": siem_dispatcher,
         "worker": worker,
         "start_time": datetime.now(timezone.utc),
     }
@@ -182,6 +189,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     app.state.calibration_manager = components["calibration_manager"]
     app.state.security_manager = components["security_manager"]
     app.state.observability = components["observability"]
+    app.state.siem_exporter = components["siem_exporter"]
+    app.state.siem_dispatcher = components["siem_dispatcher"]
     app.state.worker = components["worker"]
     app.state.start_time = components["start_time"]
 
@@ -1006,3 +1015,101 @@ def list_otel_traces(limit: int = 50, trace_id: Optional[str] = None) -> Dict[st
         "count": len(spans),
         "spans": [s.model_dump(mode="json") for s in spans],
     }
+
+
+@app.get("/siem/stix/bundle", tags=["SIEM & Threat Intel"])
+def export_stix_bundle(limit: int = 50) -> Dict[str, Any]:
+    """Export recent ThreatAlerts as an OASIS STIX 2.1 JSON Bundle."""
+    exporter: STIX2Exporter = app.state.siem_exporter
+    alert_sink: BaseAlertStorageSink = app.state.alert_sink
+    alerts = alert_sink.list_alerts(limit=limit)
+    return exporter.export_bundle(alerts)
+
+
+@app.get("/siem/stix/alert/{alert_id}", tags=["SIEM & Threat Intel"])
+def export_stix_alert_bundle(alert_id: str) -> Dict[str, Any]:
+    """Export one specific ThreatAlert as an OASIS STIX 2.1 JSON Bundle."""
+    exporter: STIX2Exporter = app.state.siem_exporter
+    alert_sink: BaseAlertStorageSink = app.state.alert_sink
+    alert = alert_sink.get_alert(alert_id)
+    if alert is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"ThreatAlert '{alert_id}' not found.")
+    return exporter.export_alert_bundle(alert)
+
+
+@app.post("/siem/webhooks", status_code=status.HTTP_201_CREATED, tags=["SIEM & Threat Intel"])
+def register_siem_webhook(body: WebhookTargetCreateRequest) -> Dict[str, Any]:
+    """Register an outbound SIEM webhook endpoint (ADMIN role required)."""
+    dispatcher: SIEMWebhookDispatcher = app.state.siem_dispatcher
+    try:
+        fmt = SIEMFormat(body.siem_format.lower())
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unsupported siem_format '{body.siem_format}'. Must be one of: {[f.value for f in SIEMFormat]}",
+        )
+    target = WebhookTarget(
+        name=body.name,
+        url=body.url,
+        siem_format=fmt,
+        min_severity=body.min_severity,
+        hmac_secret=body.hmac_secret,
+        headers=body.headers,
+        enabled=body.enabled,
+    )
+    dispatcher.register_target(target)
+    safe_meta = target.model_dump(mode="json")
+    safe_meta["hmac_secret"] = "***" if target.hmac_secret else None
+    return safe_meta
+
+
+@app.get("/siem/webhooks", tags=["SIEM & Threat Intel"])
+def list_siem_webhooks() -> Dict[str, Any]:
+    """List registered SIEM webhook destinations with secrets masked."""
+    dispatcher: SIEMWebhookDispatcher = app.state.siem_dispatcher
+    items = []
+    for t in dispatcher.list_targets():
+        d = t.model_dump(mode="json")
+        d["hmac_secret"] = "***" if t.hmac_secret else None
+        items.append(d)
+    return {"count": len(items), "webhooks": items}
+
+
+@app.delete("/siem/webhooks/{target_id}", tags=["SIEM & Threat Intel"])
+def delete_siem_webhook(target_id: str) -> Dict[str, Any]:
+    """Remove a registered SIEM webhook target (ADMIN role required)."""
+    dispatcher: SIEMWebhookDispatcher = app.state.siem_dispatcher
+    if not dispatcher.remove_target(target_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Webhook target '{target_id}' not found.")
+    return {"status": "deleted", "target_id": target_id}
+
+
+@app.post("/siem/dispatch", tags=["SIEM & Threat Intel"])
+def dispatch_alert_to_siem(body: SIEMDispatchRequest) -> Dict[str, Any]:
+    """Forward a ThreatAlert to enabled SIEM webhook destinations (ADMIN role required)."""
+    dispatcher: SIEMWebhookDispatcher = app.state.siem_dispatcher
+    alert_sink: BaseAlertStorageSink = app.state.alert_sink
+
+    if body.alert_id:
+        alert = alert_sink.get_alert(body.alert_id)
+        if alert is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"ThreatAlert '{body.alert_id}' not found.")
+    else:
+        recent = alert_sink.list_alerts(limit=1)
+        if not recent:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No ThreatAlerts available to dispatch.")
+        alert = recent[0]
+
+    records = dispatcher.dispatch_alert(alert, dry_run=body.dry_run, target_ids=body.target_ids)
+    return {
+        "dispatched_count": len(records),
+        "deliveries": [r.model_dump(mode="json") for r in records],
+    }
+
+
+@app.get("/siem/deliveries", tags=["SIEM & Threat Intel"])
+def list_siem_deliveries(limit: int = 50) -> Dict[str, Any]:
+    """Query outbound SIEM webhook delivery audit history."""
+    dispatcher: SIEMWebhookDispatcher = app.state.siem_dispatcher
+    deliveries = dispatcher.get_delivery_history(limit=limit)
+    return {"count": len(deliveries), "deliveries": [d.model_dump(mode="json") for d in deliveries]}
