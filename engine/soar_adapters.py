@@ -87,7 +87,8 @@ class AWSWAFv2Adapter(BaseRemediationAdapter):
 
     def _resolve_ip_set(self, name: str, scope: str, ip_version: str) -> Tuple[str, List[str], str]:
         """Fetch existing IPSet ID, addresses, and LockToken, creating the IPSet if absent."""
-        assert self._client is not None
+        if self._client is None:
+            raise RuntimeError("Boto3 WAFv2 client is not initialized.")
         listed = self._client.list_ip_sets(Scope=scope)
         for item in listed.get("IPSets", []):
             if item.get("Name") == name:

@@ -7,13 +7,11 @@ even if the external FastAPI service has not been started separately.
 from __future__ import annotations
 
 import logging
-import os
 import threading
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 from api.schemas import (
-    CloudTelemetryLog,
     DetectorTier,
     SeverityLevel,
     ThreatAlert,
@@ -37,7 +35,6 @@ from engine.soar_adapters import build_enterprise_soar_dispatcher
 from engine.windowing import (
     StreamingWindowBuffer,
     TemporalWindowAggregator,
-    compute_window_features,
 )
 from engine.zscore_filter import StatisticalFilterEngine
 

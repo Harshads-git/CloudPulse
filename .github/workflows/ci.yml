@@ -1,0 +1,107 @@
+name: CloudPulse DevSecOps CI/CD
+
+on:
+  push:
+    branches: ["main", "develop"]
+  pull_request:
+    branches: ["main"]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint-and-typecheck:
+    name: Ruff Lint & Mypy Static Typing
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies & quality gates
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install ruff mypy types-PyYAML types-requests
+
+      - name: Run Ruff linter
+        run: ruff check api engine ingest observability cloud dashboard tests
+
+      - name: Run Mypy type checker
+        run: mypy api engine ingest observability cloud --ignore-missing-imports
+
+  security-scan:
+    name: Bandit SAST Security Scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Bandit SAST
+        run: |
+          python -m pip install --upgrade pip
+          pip install "bandit[toml]"
+
+      - name: Run Bandit SAST gate (Medium & High severity)
+        run: bandit -c pyproject.toml -r api engine ingest observability cloud dashboard -ll
+
+  test-matrix:
+    name: Pytest Matrix (${{ matrix.os }} / Python ${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.10", "3.11", "3.12"]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: "pip"
+
+      - name: Install runtime & test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pytest-cov
+
+      - name: Run full Pytest suite with coverage
+        run: |
+          python -m pytest tests/ -v --cov=api --cov=engine --cov=ingest --cov=observability --cov=cloud --cov-report=term-missing
+
+  docker-build-verify:
+    name: Validate Hardened Production Dockerfile
+    needs: [lint-and-typecheck, security-scan, test-matrix]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build production multi-stage image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile
+          push: false
+          tags: cloudpulse:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

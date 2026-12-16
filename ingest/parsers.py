@@ -13,7 +13,7 @@ from enum import Enum
 import json
 import re
 import shlex
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 from urllib.parse import urlparse
 
 from pydantic import BaseModel, Field

@@ -1,0 +1,42 @@
+name: CloudPulse Offline Log Forensics Gate
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "ingest/**"
+      - "engine/**"
+      - ".github/workflows/forensic-gate.yml"
+
+jobs:
+  forensic-replay-check:
+    name: Offline Forensic CLI Gate Verification
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Generate sample telemetry and run offline replay CLI
+        run: |
+          python - << 'EOF'
+          from pathlib import Path
+
+          lines = [
+              f'https 2026-12-01T14:00:{(i * 4) % 60:02d}.000000Z app/cloudpulse-prod/abc 198.51.100.{10 + i}:54321 10.0.1.12:8080 0.002 0.040 0.001 200 200 512 2048 "GET https://api.cloudpulse.io:443/healthz HTTP/2.0" "Mozilla/5.0 Chrome/124.0" - TLSv1.2 - "Root=1-{i}" "api.cloudpulse.io" "-" 0 2026-12-01T14:00:{(i * 4) % 60:02d}.000000Z "forward" "-" "-"'
+              for i in range(12)
+          ]
+          Path("/tmp/sample_alb.log").write_text("\n".join(lines), encoding="utf-8")
+          EOF
+          python -m ingest.cli /tmp/sample_alb.log --window-size 60 --hop 60 --output-json /tmp/forensic_report.json
+          test -f /tmp/forensic_report.json
