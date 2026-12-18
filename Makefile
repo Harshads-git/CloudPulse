@@ -58,6 +58,9 @@ benchmark-latency:
 benchmark-accuracy:
 	$(PYTHON) -m benchmarks.benchmark_accuracy --events 400
 
+benchmark-enterprise:
+	$(PYTHON) -m benchmarks.benchmark_enterprise --log-count 300 --iterations 5
+
 clean:
 	find . -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
 	find . -type d -name ".pytest_cache" -exec rm -rf {} + 2>/dev/null || true
