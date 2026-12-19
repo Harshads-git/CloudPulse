@@ -370,7 +370,7 @@ class HealthResponse(BaseModel):
     """Liveness and readiness probe response."""
 
     status: str = Field(default="healthy")
-    version: str = Field(default="1.0.0")
+    version: str = Field(default="2.0.0")
     uptime_seconds: float
     detector_ready: bool
     queue_depth: int

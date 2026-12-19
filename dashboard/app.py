@@ -120,7 +120,7 @@ def render_sidebar(client: DashboardApiClient) -> Dict[str, Any]:
             <span style="font-size: 2.0rem;">🛡️</span>
             <div>
                 <strong style="font-size: 1.1rem; color: #F8FAFC;">CloudPulse</strong><br>
-                <small style="color: #64748B;">v1.0.0 (Offline Ready)</small>
+                <small style="color: #64748B;">v2.0.0 (Offline Ready)</small>
             </div>
         </div>
         """,

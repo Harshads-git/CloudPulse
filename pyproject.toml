@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cloudpulse"
-version = "1.1.0"
+version = "2.0.0"
 description = "CloudPulse — Dual-Tier Temporal Threat Detection & Explainable AI (SHAP) for Cloud Workloads"
 readme = "README.md"
 requires-python = ">=3.10"

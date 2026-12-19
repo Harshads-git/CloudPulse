@@ -1,163 +1,140 @@
-# CloudPulse: Temporal Anomaly & Threat Detector for Cloud Workloads
+# CloudPulse v2.0.0 — Enterprise Cloud Threat Detection, SOAR & Adaptive MLOps Platform
 
-> **Monitoring the Heartbeat of Cloud Telemetry with Transparent AI Defense.**
+[![Build Status](https://img.shields.io/badge/Build-168%20Tests%20Passing-success.svg)](#)
+[![Release](https://img.shields.io/badge/Release-v2.0.0%20Enterprise-38BDF8.svg)](#)
+[![Python Version](https://img.shields.io/badge/Python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.14-blue.svg)](#)
+[![Explainable AI](https://img.shields.io/badge/XAI-Tree--SHAP%20+%20MITRE%20ATT%26CK-orange.svg)](#)
+[![SOAR](https://img.shields.io/badge/SOAR-WAFv2%20%7C%20iptables%20%7C%20K8s-red.svg)](#)
+[![MLOps](https://img.shields.io/badge/MLOps-Page--Hinkley%20+%20KS%20Drift-purple.svg)](#)
+[![Observability](https://img.shields.io/badge/Observability-Prometheus%20+%20OTel-009688.svg)](#)
+[![SIEM](https://img.shields.io/badge/Threat%20Intel-STIX%202.1%20+%20ECS-2496ED.svg)](#)
 
-[![Build Status](https://img.shields.io/badge/Build-114%20Tests%20Passing-success.svg)](#)
-[![Python Version](https://img.shields.io/badge/Python-3.10%20%7C%203.11%20%7C%203.14-blue.svg)](#)
-[![Architecture](https://img.shields.io/badge/Architecture-Dual--Tier%20+%20SHAP%20XAI-orange.svg)](#)
-[![FastAPI](https://img.shields.io/badge/Backend-FastAPI%20REST-009688.svg)](#)
-[![Website](https://img.shields.io/badge/Website-Streamlit%20(100%25%20Offline)-FF4B4B.svg)](#)
-[![Docker](https://img.shields.io/badge/Containers-Docker%20Compose-2496ED.svg)](#)
-[![AWS](https://img.shields.io/badge/Cloud-LocalStack%20%2F%20AWS%20Boto3-232F3E.svg)](#)
+> **Monitoring the Heartbeat of Cloud Telemetry with Transparent AI Defense, Active SOAR Containment, and Adaptive MLOps.**
 
-A production-ready, event-driven temporal anomaly detection pipeline that ingests high-volume cloud telemetry, aggregates rolling sliding time windows, and performs dual-tier threat detection with **Explainable AI (XAI)** attribution for cloud security operations (SecOps).
+**CloudPulse** is a production-grade, 100% offline-capable cloud security platform that ingests real-world cloud logs (**AWS VPC Flow v2/v5, ALB, CloudTrail**), detects volumetric and contextual cyberattacks in real time via a **Dual-Tier ML Ensemble + Tree-SHAP XAI**, maps adversary tactics to **MITRE ATT&CK**, executes reversible **Active SOAR** defenses (**AWS WAFv2, Linux `iptables`/`nftables`, Kubernetes `NetworkPolicy`**), self-calibrates against **Concept Drift**, and exports **OASIS STIX 2.1**, **Prometheus**, and **OpenTelemetry** telemetry.
 
 ---
 
-## 🌐 Modern Localhost Website & 100% Offline Interactive Workbench
+## 🏛️ Enterprise v2.0.0 System Architecture
 
-The project features a **modern, minimal website on `http://localhost:8501`** that runs **100% offline** with **zero internet connection** and zero cloud dependencies:
+```mermaid
+flowchart TD
+    subgraph Ingestion ["1. Universal Log Ingestion & Forensic CLI"]
+        A["Raw Cloud Logs\n(VPC Flow v2/v5, ALB, CloudTrail .gz)"] -->|POST /ingest/raw or CLI| B["UniversalLogIngestor\n(16,666+ logs/sec)"]
+        B -->|Queue Buffer| C["Message Queue Driver\n(In-Memory or AWS SQS + DLQ)"]
+    end
+
+    subgraph Windowing ["2. Temporal Windowing & Drift Monitor"]
+        C -->|Rolling 60s / 10s Hop| D["13-Dim Feature Vectorizer"]
+        D --> E["ConceptDriftMonitor\n(Page-Hinkley + Two-Sample KS Test)"]
+        E -->|DRIFT_DETECTED + Anti-Poisoning| F["AdaptiveCalibrationManager\n(Zero-Downtime Hot-Swap)"]
+    end
+
+    subgraph Detection ["3. Dual-Tier Detection & Explainable AI"]
+        D --> G["Tier 1: MAD Z-Score & EWMA\n(< 0.5 ms Fast Path)"]
+        D --> H["Tier 2: Isolation Forest\n(9.2 ms Multivariate AI)"]
+        G & H --> I["Hybrid Ensemble (100% Recall)"]
+        I -->|Anomaly| J["Tree-SHAP Explainer (3.3 ms)\n+ MITRE ATT&CK Mapper"]
+    end
+
+    subgraph Response ["4. Active SOAR & Threat Intelligence"]
+        J --> K["SOARDispatcher\n(SHA-256 Idempotency + Rollback)"]
+        K --> L["AWS WAFv2 | iptables/nftables | K8s NetworkPolicy"]
+        J --> M["STIX 2.1 Bundle Exporter\n& HMAC SIEM Webhooks (Splunk / Elastic ECS)"]
+    end
+
+    subgraph Platform ["5. Enterprise Security, Observability & UI"]
+        N["RBAC Security (HS256 JWT + PBKDF2 API Keys)"] --> B & I & K
+        O["Prometheus (/prometheus/metrics) + W3C OpenTelemetry Traces"] --> Platform
+        J & K --> P["Streamlit Cyber Operations Workbench (localhost:8501)\nSimulator • SOAR Center • MITRE Matrix • Threat Hunting"]
+    end
+```
+
+---
+
+## 🌟 Core Capabilities & Enterprise Modules
+
+| Pillar | Capability | Key Engineering Implementation |
+| :--- | :--- | :--- |
+| **1. Universal Ingestion** | Real-world AWS log normalization & CLI replay | [`ingest/parsers.py`](ingest/parsers.py), [`ingest/cli.py`](ingest/cli.py) (`cloudpulse-ingest`), `POST /ingest/raw` |
+| **2. Dual-Tier + XAI** | MAD/EWMA + Isolation Forest + Tree-SHAP | [`engine/zscore_filter.py`](engine/zscore_filter.py), [`engine/isolation_forest.py`](engine/isolation_forest.py), [`engine/explainability.py`](engine/explainability.py) |
+| **3. Active SOAR** | Idempotent, reversible cloud containment + approval queue | [`engine/soar.py`](engine/soar.py), [`engine/soar_adapters.py`](engine/soar_adapters.py), [`dashboard/components/soar_center.py`](dashboard/components/soar_center.py) |
+| **4. MITRE & Hunting** | 7-Tactic MITRE ATT&CK Matrix, Navigator v4.5, SOC query DSL | [`engine/mitre.py`](engine/mitre.py), [`dashboard/components/threat_hunting.py`](dashboard/components/threat_hunting.py) |
+| **5. Adaptive MLOps** | Page-Hinkley + KS Drift + anti-poisoning online hot-swap | [`engine/drift.py`](engine/drift.py), [`engine/calibration.py`](engine/calibration.py) |
+| **6. Enterprise Security** | RFC 7519 HS256 JWT (`jti` revocation), PBKDF2 API Keys, RBAC | [`api/security.py`](api/security.py) (`VIEWER < ANALYST < ADMIN`) |
+| **7. Observability & SIEM** | Prometheus v0.0.4, W3C OTel traces, STIX 2.1, Splunk/ECS webhooks | [`observability/telemetry.py`](observability/telemetry.py), [`cloud/siem.py`](cloud/siem.py) |
+| **8. DevSecOps CI/CD** | Ruff lint, Mypy strict types, Bandit SAST, cross-OS Pytest matrix | [`.github/workflows/ci.yml`](.github/workflows/ci.yml), [`.github/workflows/forensic-gate.yml`](.github/workflows/forensic-gate.yml) |
+
+---
+
+## 🌐 100% Offline Localhost Web Workbench (`localhost:8501`)
+
+Launch the modern dark-glassmorphic operations UI with **zero internet connection** and **zero cloud dependencies**:
 
 ```bash
-# 1-Click Launch on Windows (Command Prompt / File Explorer):
+# Windows 1-Click Launcher:
 launch_website.bat
 
 # Or Windows PowerShell:
 .\run_website.ps1
 
-# Or Linux / macOS:
-chmod +x run_website.sh && ./run_website.sh
-
-# Or direct Python CLI:
+# Or Linux / macOS / Direct CLI:
 streamlit run dashboard/app.py --server.port 8501
 ```
 
-### 🎯 Live Input ➔ Output Threat Simulator
-The primary tab of the website provides a real-time, interactive simulation workbench:
-- **📥 Left Column (What You Give as Input as a User)**:
-  - **Attack Vector Presets**: 🟢 Nominal Baseline, 🌊 Volumetric DDoS HTTP Flood, 🔑 Credential Stuffing & Auth Flooding, 🕵️ Off-Hour Reconnaissance Probing, 💾 Massive Data Exfiltration.
-  - **Fine-Tuning Telemetry Sliders**: Request Count ($5 - 5,000$), Error Counts ($4\text{xx} / 5\text{xx}$), Latency P95 ($10 - 1500\text{ ms}$), Unique Source IPs, Auth Failures ($401/403$), Off-Hour Activity Ratio ($0.0 - 1.0$), and Response Bytes.
-  - **Raw JSON Input Inspector**: Real-time expandable view of the dispatched telemetry vector.
-- **📤 Right Column (What You Get as Output from the AI Pipeline)**:
-  - **Visual Threat Risk Meter**: Modern circular Plotly gauge meter ($0 - 100$) with dynamic color transitions (Green/Yellow/Red).
-  - **Multi-Tier Pipeline Stepper**: Visual diagnostic breakdown for **Tier 1 (Statistical MAD / EWMA)**, **Tier 2 (Isolation Forest)**, and the **Hybrid Ensemble**.
-  - **Explainable AI (XAI) Attribution**: Horizontal Plotly bar chart rendering real-time additive SHAP importance values ($\phi_i$) showing exactly which telemetric dimensions triggered the alert.
-  - **Semantic AI Reasoning Narrative**: Clear plain-English threat hypothesis.
-  - **Automated Cloud Mitigation Playbook**: Concrete remediation actions (AWS WAF rate limits, IAM credential revocation, VPC isolation).
-  - **Raw Machine-Readable JSON Output**: Complete serialized inference payload.
+### Interactive Dashboard Tabs:
+1. **`🎮 Live Input → Output Simulator`:** Adjust live telemetry sliders or click attack presets (`Nominal`, `DDoS`, `Credential Stuffing`, `Off-Hour Probing`, `Data Exfiltration`) to watch the Risk Gauge, Dual-Tier Arbitration, Tree-SHAP bar chart, and MITRE/Mitigation Playbooks compute in real time.
+2. **`🛡️ SOAR Remediation Center`:** Toggle Safe Dry-Run vs. Live Autonomous Mode, test human-in-the-loop analyst approval queues, inspect generated **Kubernetes `NetworkPolicy` YAML**, **`iptables`/`nftables` rules**, and **AWS WAFv2 JSON**, and trigger **1-Click Rollbacks**.
+3. **`🎯 Threat Hunting & MITRE`:** Explore the live 7-tactic MITRE ATT&CK matrix heatmap, export **ATT&CK Navigator v4.5** layers, and execute structured hunt queries (`severity>=HIGH technique:T1498 request_count>500`).
+4. **`📊 Pipeline & Telemetry Timeline`**, **`🔍 XAI Attribution Deep Dive`**, **`⚡ Attack Injection Center`**, and **`🏛️ System Architecture`**.
+
+> 📖 See [`docs/RECRUITER_DEMO_GUIDE.md`](docs/RECRUITER_DEMO_GUIDE.md) for a structured 5-minute walkthrough script.
 
 ---
 
-## 🏛️ System Architecture
+## 🚀 Quickstart, CLI Forensics & Docker Deployment
 
-```mermaid
-flowchart TD
-    subgraph Ingestion ["1. Telemetry Ingestion & Queue Buffer"]
-        A["Cloud Telemetry Generator / Workload Logs"] -->|JSON Events| B["FastAPI /ingest or /ingest/batch"]
-        B -->|Enqueue| C["Message Queue Driver\n(In-Memory Queue or AWS SQS + DLQ)"]
-        C -->|Batch Poll| D["Telemetry Ingestion Worker Thread"]
-    end
-
-    subgraph Windowing ["2. Temporal Window Aggregator"]
-        D -->|Events Stream| E["Streaming Window Buffer\n(60s rolling window, 10s hop)"]
-        E -->|Extract Features| F["Multivariate Feature Vector (13 dimensions)\n(req_count, rates, errors, p95_latency, IP dispersion, bytes)"]
-        D -->|Archive Telemetry| G["Telemetry Archiver\n(Local Gzip JSONL or AWS S3 Partitioned)"]
-    end
-
-    subgraph Detection ["3. Dual-Tier Hybrid Threat Detection"]
-        F --> H["Tier 1: Statistical Filter\n(Median Absolute Deviation MAD + EWMA Volatility)"]
-        F --> I["Tier 2: Unsupervised AI\n(Multivariate Isolation Forest)"]
-        H -->|Volumetric Surge| J["Hybrid Threat Ensemble Coordinator"]
-        I -->|Contextual Anomaly| J
-        J -->|Confirmed Anomaly| K["ThreatAlert Generation"]
-    end
-
-    subgraph Novelty ["4. Novelty Component: Explainable AI (XAI)"]
-        K --> L["SHAP TreeExplainer Engine\n(Kernel/Tree Log-Odds Decomposition)"]
-        L --> M["Ranked Feature Attributions\n(Observed vs Diurnal Expected Baseline)"]
-        M --> N["Semantic Reasoning Engine\n(Automated Hypothesis & Incident Narrative)"]
-        N --> O["Incident Response Recommender\n(Automated Cloud Mitigation Playbooks)"]
-    end
-
-    subgraph Presentation ["5. Cloud Storage & Interactive Presentation"]
-        O --> P["Storage Sink\n(Local JSON or AWS DynamoDB On-Demand)"]
-        P --> Q["Streamlit Live Cyber Security Dashboard\n(Real-Time Timeline, Alert Cards, Waterfall, Attack Injector)"]
-    end
-```
-
----
-
-## 🌟 Key Capabilities & Novelty
-
-### 1. Dual-Tier Arbitration Strategy
-- **Tier 1 (Fast-Path Statistical Filter)**: Computes robust Median Absolute Deviation ($MAD$) and Exponentially Weighted Moving Average ($EWMA$) volatility in $O(1)$ time ($< 0.5\text{ ms}$). Instantly catches volumetric surges, request flooding, and sudden brute-force auth spikes.
-- **Tier 2 (Multivariate Unsupervised AI)**: Uses an Isolation Forest trained on diurnal baseline traffic to detect subtle multi-dimensional contextual anomalies (e.g., off-hour reconnaissance or data exfiltration) that evade simple univariate thresholds.
-- **Hybrid Arbitration**: Corroborates signals across both tiers, achieving **100% attack recall** with elevated confidence scoring and critical severity escalation.
-
-### 2. Novelty Component: Explainable AI (XAI) Attribution
-In enterprise SOC environments, machine learning alerts are often ignored due to the "black-box" dilemma. Our pipeline solves this by integrating **Tree-SHAP (SHAP TreeExplainer)**:
-- **Mathematical Attribution**: Decomposes the anomaly decision score into exact additive feature importance values ($\phi_i$).
-- **Semantic Reasoning**: Maps quantitative SHAP values to plain-English threat hypotheses (e.g., *"High Volumetric HTTP Flood (DDoS) due to +1450% surge in request_count combined with extreme source IP dispersion"*).
-- **Incident Response Playbooks**: Automatically generates actionable cloud mitigation steps (AWS WAF rate-limiting rules, IAM credential rotation, VPC security group quarantining).
-
-### 3. Interactive Streamlit Security Operations Dashboard
-- **Live Input ➔ Output Threat Simulator**: Real-time interactive playground for adjusting parameters and inspecting decisions.
-- **KPI Metrics Ribbon**: Live operational counters for processed logs, queue depth, active alerts, and component latencies.
-- **Plotly Dual-Axis Timeline**: Real-time traffic rate and latency graphs with overlaid anomaly scatter markers.
-- **Interactive Attack Injection Center**: Fire synthetic attacks (**DDoS**, **Credential Stuffing**, **Off-Hour Probing**, **Data Exfiltration**) with selectable burst profiles directly from the UI.
-- **SHAP Waterfall Deep Dive**: Visual waterfall diagrams illustrating baseline expectations vs. observed deviations.
-
-### 4. Pluggable Cloud Infrastructure (Zero-Cost Local Emulation)
-- Runs locally with zero cloud costs using in-memory queues, local JSONL, and gzip partition archivers.
-- Features drop-in **AWS Boto3 drivers** compatible with **LocalStack** and production **AWS SQS (with DLQ redrive)**, **AWS DynamoDB (PAY_PER_REQUEST)**, and **AWS S3**.
-
----
-
-## 🚀 Quickstart & Run Commands
-
-### 1. 1-Click Offline Localhost Website (Windows)
-```cmd
-launch_website.bat
-```
-*Spins up Streamlit at `http://localhost:8501`, opens your browser automatically, and runs 100% offline in-process.*
-
-### 2. Single-Command Local Verification Runner (Windows)
-```cmd
-run_demo.bat
-```
-*Validates the environment, runs automated unit/integration tests, generates synthetic diurnal telemetry, and displays startup instructions.*
-
-### 3. Launch FastAPI Detection Engine
+### 1. Offline Forensic Log Replay CLI (`cloudpulse-ingest`)
+Analyze real AWS VPC Flow (v2/v5), ALB, and `.json.gz` CloudTrail files from the terminal or CI/CD pipelines:
 ```bash
-uvicorn api.main:app --host 127.0.0.1 --port 8000 --reload
+python -m ingest.cli ./logs --recursive --output-json report.json --fail-on-threat
 ```
-- Interactive Swagger UI: [http://localhost:8000/docs](http://localhost:8000/docs)
-- Health Check Probe: [http://localhost:8000/health](http://localhost:8000/health)
 
-### 4. Full Multi-Container Stack (Docker Compose)
-Spins up **LocalStack (SQS + DynamoDB + S3)**, the **Cloud Provisioner**, **FastAPI Backend**, and **Streamlit Dashboard**:
+### 2. FastAPI Detection & SOAR Engine (Optional RBAC Strict Mode)
+```bash
+# Local development mode (zero auth friction):
+uvicorn api.main:app --host 127.0.0.1 --port 8000 --reload
+
+# Production RBAC strict lockdown mode (401/403 enforcement):
+CLOUDPULSE_AUTH_ENABLED=true uvicorn api.main:app --host 0.0.0.0 --port 8000
+```
+- Swagger OpenAPI UI: [http://localhost:8000/docs](http://localhost:8000/docs)
+- Prometheus Metrics: [http://localhost:8000/prometheus/metrics](http://localhost:8000/prometheus/metrics)
+
+### 3. Full Container Stack (LocalStack + Provisioner + API + Dashboard)
 ```bash
 docker compose -f docker/docker-compose.yml up --build -d
-```
-Teardown:
-```bash
 docker compose -f docker/docker-compose.yml down -v
 ```
 
 ---
 
-## 📊 Performance & Evaluation Benchmarks
+## 📊 Verified Performance & Accuracy Benchmarks
 
-### 1. Component Latency Profile
-Benchmarked on modern multicore hardware across 500-event streaming batches:
+### 1. Enterprise v2.0.0 End-to-End Pipeline Benchmark (`make benchmark-enterprise`)
+Measured across 1,500 mixed AWS VPC Flow, ALB, and CloudTrail logs with **all enterprise modules enabled**:
 
-| Pipeline Component | Mean Latency | P50 (Median) | P95 Latency | P99 Latency | Complexity |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| **Ingestion & Deserialization** | 1.44 ms | 1.44 ms | 1.47 ms | 1.48 ms | $O(1)$ |
-| **Window Aggregation (60s)** | 30.50 ms | 30.50 ms | 30.52 ms | 30.53 ms | $O(N)$ |
-| **Tier 1: Z-Score & MAD Filter** | **0.43 ms** | **0.41 ms** | **0.58 ms** | **0.78 ms** | $O(1)$ |
-| **Tier 2: Isolation Forest AI** | 9.26 ms | 9.02 ms | 10.64 ms | 13.73 ms | $O(M \cdot T)$ |
-| **Novelty: SHAP TreeExplainer** | 3.32 ms | 3.27 ms | 3.81 ms | 4.71 ms | $O(T \cdot L^2)$ |
+| Pipeline Stage | Mean Latency | P95 Latency | Throughput / Notes |
+| :--- | :---: | :---: | :--- |
+| **Universal Cloud Log Parsing** (`300 logs/batch`) | `18.000 ms` | `18.792 ms` | **`16,666.7 logs/sec`** |
+| **Temporal Window Aggregation** (`300 events`) | `1.224 ms` | `1.328 ms` | Sliding `60s` windows |
+| **Dual-Tier Ensemble + Tree-SHAP XAI** (`per window`) | `10.546 ms` | `12.504 ms` | Tier 1 + iForest + SHAP |
+| **Concept Drift Check** (`Page-Hinkley + KS`) | `0.587 ms` | `2.122 ms` | Per-window drift telemetry |
+| **MITRE ATT&CK Mapping** | `0.049 ms` | `0.066 ms` | Multi-technique scoring |
+| **SOAR Dispatch & Rollback** | `0.273 ms` | `0.412 ms` | Idempotent + reversible |
+| **STIX 2.1 & Elastic ECS Export** | `0.229 ms` | `0.332 ms` | OASIS 2.1 + ECS v8 |
+| **Prometheus Exposition Render** | `0.053 ms` | `0.076 ms` | Format v0.0.4 |
+| **Full Enterprise Pipeline Throughput** | — | — | **`5,512.5 events/sec`** |
 
 ### 2. Multi-Vector Threat Detection Accuracy
 | Threat Attack Vector | Tier 1 (MAD/EWMA) | Tier 2 (iForest) | Hybrid Threat Ensemble |
@@ -170,20 +147,20 @@ Benchmarked on modern multicore hardware across 500-event streaming batches:
 
 ---
 
-## 📡 REST API Reference
+## 📡 Complete REST API Reference
 
-| Method | Endpoint | Description | Status Code |
-| :--- | :--- | :--- | :---: |
-| `GET` | `/` | Service metadata, active driver modes, and endpoint index | `200 OK` |
-| `GET` | `/health` | Subsystem liveness and readiness probe (Queue, Sinks, Worker) | `200 OK` |
-| `GET` | `/metrics` | Operational KPIs (events processed, queue depth, alert tallies) | `200 OK` |
-| `POST` | `/ingest` | Ingest and validate a single `CloudTelemetryLog` event | `202 Accepted` |
-| `POST` | `/ingest/batch` | High-throughput batch ingestion (up to 5,000 events) | `202 Accepted` |
-| `POST` | `/detect` | Synchronous dual-tier evaluation + SHAP XAI attribution | `200 OK` |
-| `GET` | `/alerts` | Query persisted threat alerts with severity & tier filtering | `200 OK` |
-| `GET` | `/alerts/{alert_id}`| Retrieve detailed forensic record for a specific threat alert | `200 OK` |
-| `GET` | `/xai/waterfall/{id}`| Detailed SHAP waterfall breakdown with feature contributions | `200 OK` |
-| `POST` | `/inject` | Inject parameterized cyber attacks into the live queue | `202 Accepted` |
+| Category | Method & Endpoint | Description | RBAC Role |
+| :--- | :--- | :--- | :--- |
+| **Core** | `GET /`, `GET /health`, `GET /metrics` | Metadata, subsystem readiness, and KPI counters | Public / `VIEWER` |
+| **Ingestion** | `POST /ingest`, `POST /ingest/batch`, `POST /ingest/raw` | Single, batch, & raw VPC/ALB/CloudTrail ingestion | `ANALYST` |
+| **Detection & XAI** | `POST /detect`, `GET /alerts`, `GET /xai/waterfall/{id}` | Dual-tier detection, alert query, & SHAP waterfall | `ANALYST` / `VIEWER` |
+| **Active SOAR** | `POST /soar/dispatch`, `/approve/{id}`, `/rollback/{id}`, `GET /soar/audit` | Plan, approve, execute, & undo defenses | `ADMIN` (`GET`: `VIEWER`) |
+| **MITRE Intel** | `GET /intel/mitre/catalog`, `/coverage`, `/navigator`, `/alert/{id}` | ATT&CK mapping & Navigator v4.5 layer export | `VIEWER` |
+| **Adaptive MLOps** | `GET /mlops/status`, `POST /mlops/observe`, `POST /mlops/recalibrate` | Drift inspection & zero-downtime recalibration | `ANALYST` (`recalibrate`: `ADMIN`) |
+| **Security** | `POST /auth/token`, `/auth/revoke`, `GET /auth/me`, `/auth/keys` | HS256 JWT issuance/revocation & API key registry | Public / `ADMIN` |
+| **Observability** | `GET /prometheus/metrics`, `GET /observability/traces` | Prometheus v0.0.4 scrape & W3C OTel spans | Public / `VIEWER` |
+| **SIEM & STIX 2.1** | `GET /siem/stix/bundle`, `POST /siem/webhooks`, `POST /siem/dispatch` | STIX 2.1 export & HMAC-signed SIEM webhooks | `VIEWER` / `ADMIN` |
+| **Stress Test** | `POST /inject` | Inject parameterized synthetic attacks into queue | `ADMIN` |
 
 ---
 
@@ -191,57 +168,29 @@ Benchmarked on modern multicore hardware across 500-event streaming batches:
 
 ```
 temporal-threat-detector/
-├── api/
-│   ├── main.py                    # FastAPI service & lifespan worker orchestration
-│   └── schemas.py                 # Pydantic v2 schemas (Logs, Windows, ThreatAlerts)
-├── engine/
-│   ├── windowing.py               # Rolling 60s sliding window aggregator
-│   ├── zscore_filter.py           # Tier 1: Real-time MAD & EWMA volatility filter
-│   ├── isolation_forest.py        # Tier 2: Multivariate Isolation Forest & Ensemble
-│   └── explainability.py          # Novelty: SHAP TreeExplainer & Mitigation Playbooks
-├── cloud/
-│   ├── queue_consumer.py          # In-memory queue & AWS SQS batch consumer
-│   ├── storage_sink.py            # Local JSON / AWS DynamoDB & S3 archiver drivers
-│   ├── provisioner.py             # Automated AWS & LocalStack resource provisioner
-│   └── config.py                  # Dynamic cloud environment detector & stack builder
-├── dashboard/
-│   ├── app.py                     # Streamlit live visualizer & operational UI
-│   ├── api_client.py              # Resilient HTTP client for FastAPI backend
-│   ├── engine_bridge.py           # 100% Offline in-memory ML & SHAP detection pipeline
-│   └── components/                # Modular UI components (Live Simulator, KPIs, Timeline, Alerts, Injector)
-├── docker/
-│   ├── Dockerfile                 # Multi-stage production Dockerfile (non-root appuser)
-│   ├── docker-compose.yml         # Container orchestration (LocalStack + API + Dashboard)
-│   └── README.md                  # Docker deployment instructions
-├── benchmarks/
-│   ├── benchmark_pipeline.py      # End-to-end component latency & throughput profiler
-│   └── benchmark_accuracy.py      # Multi-vector classification accuracy & recall evaluator
-├── docs/
-│   ├── ARCHITECTURE.md            # Deep-dive architectural specification & mathematics
-│   └── VIVA_PRESENTATION_GUIDE.md # Viva defense script, demo walkthrough & Q&A
-├── tests/                         # 114 automated unit and integration tests (100% green)
-├── requirements.txt               # Production Python dependencies
-├── launch_website.bat             # 1-click 100% Offline Localhost Website launcher (Windows)
-├── run_website.bat                # 1-click 100% Offline Localhost Website launcher (Windows)
-├── run_website.ps1                # 1-click 100% Offline Localhost Website launcher (PowerShell)
-├── run_website.sh                 # 1-click 100% Offline Localhost Website launcher (Linux/macOS)
-├── run_demo.bat                   # 1-click Windows demo launcher
-└── README.md                      # Comprehensive project documentation
+├── .github/workflows/             # DevSecOps CI/CD (ci.yml) & Offline Forensic Gate
+├── api/                           # FastAPI REST API, Pydantic v2 schemas, JWT/RBAC security
+├── ingest/                        # Universal VPC/ALB/CloudTrail parsers & `cloudpulse-ingest` CLI
+├── engine/                        # Windowing, MAD/EWMA, iForest, Tree-SHAP, MITRE, SOAR, Drift & Calibration
+├── observability/                 # Zero-dependency Prometheus v0.0.4 exporter & W3C OpenTelemetry tracer
+├── cloud/                         # SQS/DynamoDB/S3/LocalStack drivers, STIX 2.1 & HMAC SIEM webhooks
+├── dashboard/                     # 100% Offline Streamlit UI (Simulator, SOAR Center, Threat Hunting, Timeline)
+├── benchmarks/                    # Latency, multi-vector accuracy, and Enterprise v2.0 benchmark runners
+├── docker/                        # Hardened multi-stage Dockerfile & LocalStack docker-compose stack
+├── docs/                          # ARCHITECTURE.md, RECRUITER_DEMO_GUIDE.md, VIVA_PRESENTATION_GUIDE.md
+├── tests/                         # 168 automated unit, security, CI, and E2E integration tests
+├── pyproject.toml                 # Packaging, cloudpulse-ingest entrypoint, Ruff/Mypy/Bandit/Pytest config
+└── launch_website.bat             # 1-click 100% Offline Localhost Website launcher
 ```
 
 ---
 
-## 🧪 Running Automated Tests
+## 🧪 Automated Tests & DevSecOps Gates
 
 ```bash
-# Run complete test suite (114 tests)
+# Run complete 168-test suite
 python -m pytest tests/ -v
 
-# Run with test coverage summary
-python -m pytest tests/ --cov=. --cov-report=term-missing
+# Run full local DevSecOps quality & security pipeline (Ruff + Mypy + Bandit + Pytest)
+make ci
 ```
-
----
-
-## 📜 Academic Review & Defense Note
-This system was built to address **Review 1 approved architectural objectives**, demonstrating how real-time statistical filters and unsupervised machine learning can be combined with Explainable AI to bridge the gap between machine intelligence and operational SecOps.

@@ -213,7 +213,7 @@ app = FastAPI(
         "Combines sliding-window statistical filters (Tier 1), multivariate Isolation Forest (Tier 2), "
         "and SHAP TreeExplainer feature importance attribution."
     ),
-    version="1.0.0",
+    version="2.0.0",
     lifespan=lifespan,
 )
 
@@ -323,7 +323,7 @@ def health_check() -> HealthResponse:
 
     return HealthResponse(
         status="healthy",
-        version="1.0.0",
+        version="2.0.0",
         uptime_seconds=round(uptime, 2),
         detector_ready=bool(detector and detector.is_fitted),
         queue_depth=queue.get_queue_depth(),

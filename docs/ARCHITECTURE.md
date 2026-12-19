@@ -1,8 +1,8 @@
-# Architectural Specification: Temporal Threat Detector
+# Architectural Specification: CloudPulse v2.0.0
 
-## 1. Mathematical Formulation & Algorithmic Foundations
+## 1. Mathematical Formulation & Core Detection Foundations
 
-The Temporal Anomaly & Threat Detector addresses cloud workload threats through a tiered, multi-resolution temporal pipeline.
+CloudPulse addresses cloud workload threats through a tiered, multi-resolution temporal pipeline.
 
 ---
 
@@ -67,7 +67,7 @@ $$f(\mathbf{x}) = \phi_0 + \sum_{i=1}^{M} \phi_i(\mathbf{x})$$
 The exact Shapley value $\phi_i$ for feature $i$ is calculated via:
 $$\phi_i = \sum_{S \subseteq F \setminus \{i\}} \frac{|S|!(|F| - |S| - 1)!}{|F|!} \left[ f(S \cup \{i\}) - f(S) \right]$$
 
-Tree-SHAP evaluates this in $O(T \cdot L^2)$ time ($3.3\text{ ms}$), providing instant per-incident feature rankings and baseline deltas.
+Tree-SHAP evaluates this in $O(T \cdot L^2)$ time ($\sim 3.3\text{ ms}$), providing instant per-incident feature rankings and baseline deltas.
 
 ---
 
@@ -96,5 +96,33 @@ Tree-SHAP evaluates this in $O(T \cdot L^2)$ time ($3.3\text{ ms}$), providing i
                                ▼
                    [ SHAP TreeExplainer XAI ]
                                ▼
-                   [ Cloud Mitigation Playbook ]
+              [ MITRE ATT&CK + SOAR + STIX 2.1 ]
 ```
+
+---
+
+## 2. CloudPulse v2.0.0 Enterprise Architecture Subsystems
+
+### 2.1 Universal Multi-Cloud Log Ingestion (`ingest/parsers.py` & `ingest/cli.py`)
+- Normalizes **AWS VPC Flow Logs (v2 & header-driven v5)**, **AWS ALB Access Logs**, and **AWS CloudTrail JSON/JSONL/S3 `.gz` bundles** into canonical `CloudTelemetryLog` schemas.
+- Exposes `POST /ingest/raw` and the offline CLI tool `cloudpulse-ingest` (`python -m ingest.cli`).
+
+### 2.2 Active SOAR Orchestration & Cloud Defense Adapters (`engine/soar.py` & `engine/soar_adapters.py`)
+- **Idempotency Guard:** Computes SHA-256 `(action_type, target_resource, parameters)` locks with configurable TTL so repeated triggers do not double-mutate controls, while exempting dry-runs and releasing locks on rollback.
+- **Pluggable Defense Adapters:**
+  - `AWSWAFv2Adapter` (Boto3 `LockToken` IPSet updates + RateBased ACL specifications).
+  - `LinuxFirewallAdapter` (`iptables`/`ip6tables` + atomic `nftables` set scripts).
+  - `KubernetesNetworkPolicyAdapter` (`networking.k8s.io/v1` YAML quarantine manifests).
+
+### 2.3 MITRE ATT&CK Matrix Mapping (`engine/mitre.py`)
+- Scores each incident against **7 Enterprise Tactics** and **9 Cloud Techniques** using semantic hypotheses, quantitative SHAP values, and raw telemetry ratios, exporting **ATT&CK Navigator v4.5** heatmap JSON layers.
+
+### 2.4 Concept Drift & Zero-Downtime Adaptive Calibration (`engine/drift.py` & `engine/calibration.py`)
+- **Scale-Normalized Bidirectional Page-Hinkley:** Tracks upward/downward standardized mean shifts per feature.
+- **Two-Sample Kolmogorov-Smirnov (KS) Test:** Evaluates empirical distribution shifts against reference baselines ($p < 0.01$, $D \ge 0.25$).
+- **Anti-Poisoning Atomic Swap:** Blocks attack spikes (`auth_failure_count >= 10`, `error_rate_5xx >= 0.08`, `bot_agent_ratio >= 0.45`, multi-MB exfiltration) from baseline updates, then fits a shadow Isolation Forest + refreshes Tier-1 buffers and SHAP backgrounds atomically under `RLock`.
+
+### 2.5 Enterprise Security, Observability & SIEM Integration
+- **RBAC Security (`api/security.py`):** RFC 7519 HS256 JWT (`jti` revocation), PBKDF2-salted API keys, and `VIEWER < ANALYST < ADMIN` enforcement (`CLOUDPULSE_AUTH_ENABLED`).
+- **Observability (`observability/telemetry.py`):** Prometheus exposition v0.0.4 (`/prometheus/metrics`) and W3C `traceparent` distributed span tracing (`/observability/traces`).
+- **SIEM & STIX 2.1 (`cloud/siem.py`):** OASIS STIX 2.1 bundles + HMAC-SHA256-signed webhooks for Splunk HEC and Elastic ECS v8.
